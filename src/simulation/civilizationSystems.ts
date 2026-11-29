@@ -375,10 +375,39 @@ export function applyRetirementAndAgingModifiers(state: SimulationState): void {
   for (const agent of state.agents) {
     if (agent.ageYears >= 65 && !agent.isRetired) {
       agent.isRetired = true;
-      if (agent.job === 'Minero' || agent.job === 'Leñador' || agent.job === 'Constructor') {
+      const oldBuildingId = agent.assignedBuildingId;
+      if (oldBuildingId !== null) {
+        const b = state.specialBuildings.find((sb) => sb.id === oldBuildingId);
+        if (b && (b.category === 'commerce' || b.type === 'dock' || b.type === 'general_depot')) {
+          if (b.ownerId === agent.id) {
+            b.ownerId = null;
+            b.forSale = true;
+          }
+          agent.assignedBuildingId = null;
+        }
+      }
+      if (
+        agent.job === 'Minero' ||
+        agent.job === 'Leñador' ||
+        agent.job === 'Constructor' ||
+        agent.job === 'Herrero' ||
+        agent.job === 'Carpintero' ||
+        agent.job === 'Pescador' ||
+        agent.job === 'Almacenero'
+      ) {
         agent.job = agent.education >= 40 ? 'Maestro' : 'Erudito';
+        agent.assignedBuildingId = null;
         agent.thought = 'Me jubilé de trabajos pesados y ahora transmito mi saber.';
         recordAgentMemory(state, agent, 'milestone', `Jubilación a los ${agent.ageYears} años`, 'positive');
+      }
+    } else if (agent.isRetired && agent.assignedBuildingId !== null) {
+      const b = state.specialBuildings.find((sb) => sb.id === agent.assignedBuildingId);
+      if (b && !['school', 'university', 'town_hall', 'infirmary'].includes(b.type)) {
+        if (b.ownerId === agent.id) {
+          b.ownerId = null;
+          b.forSale = true;
+        }
+        agent.assignedBuildingId = null;
       }
     }
     // Personalidades solidarias ayudan a vecinos enfermos cercanos diariamente

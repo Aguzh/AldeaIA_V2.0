@@ -11,7 +11,9 @@ export type SpriteSheetKey =
   | 'eldersVariety'
   | 'childrenVariety'
   | 'catsBears'
-  | 'dogFish';
+  | 'dogFish'
+  | 'university'
+  | 'graveyard';
 
 export type RgbColor = readonly [number, number, number];
 
@@ -24,6 +26,10 @@ export interface SpriteCutoutOptions {
   bgColors?: RgbColor[];
   /** Additional exterior background colors to flood-fill (e.g. bright water box around dock). */
   extraBgColors?: RgbColor[];
+  /** Source-local rects (relative to cutout origin 0,0) to overwrite with sheet default BG before flood-fill. */
+  excludeRects?: SpriteRect[];
+  /** Auto-sample the 4 corners when close to sheet BG color (default true). */
+  autoCornerBg?: boolean;
 }
 
 export interface SpriteRect {
@@ -47,6 +53,8 @@ const SHEET_PATHS: Record<SpriteSheetKey, string> = {
   childrenVariety: '/assets/sprites/villagers-children-variety.jpg',
   catsBears: '/assets/sprites/wildlife-cats-bears.jpg',
   dogFish: '/assets/sprites/dog-and-fish.jpg',
+  university: '/assets/sprites/university-campus.jpg',
+  graveyard: '/assets/sprites/graveyard-kit.jpg',
 };
 
 declare global {
@@ -79,6 +87,8 @@ const SHEET_DEFAULT_BG: Record<SpriteSheetKey, RgbColor> = {
   childrenVariety: [133, 147, 158],
   catsBears: [133, 147, 156],
   dogFish: [116, 133, 141],
+  university: [128, 145, 155],
+  graveyard: [127, 141, 154],
 };
 
 interface SheetCacheEntry {
@@ -204,7 +214,11 @@ export function getCutoutSprite(
   const bgTag = options.bgColors
     ? options.bgColors.map((c) => c.join(',')).join(';')
     : '';
-  const cacheKey = `${sheetKey}:${isx},${isy},${isw},${ish}:${mode}:${tol}:${bgTag}:${extraTag}`;
+  const exTag = options.excludeRects
+    ? options.excludeRects.map((r) => `${r.sx},${r.sy},${r.sw},${r.sh}`).join(';')
+    : '';
+  const cornerTag = options.autoCornerBg === false ? '0' : '1';
+  const cacheKey = `${sheetKey}:${isx},${isy},${isw},${ish}:${mode}:${tol}:${bgTag}:${extraTag}:${exTag}:${cornerTag}`;
 
   if (cutoutCache.has(cacheKey)) {
     return cutoutCache.get(cacheKey) ?? null;
@@ -228,13 +242,49 @@ export function getCutoutSprite(
       return out;
     }
 
+    const baseBg = SHEET_DEFAULT_BG[sheetKey];
     const targets: RgbColor[] = [
-      ...(options.bgColors ?? [SHEET_DEFAULT_BG[sheetKey]]),
+      ...(options.bgColors ?? [baseBg]),
       ...(options.extraBgColors ?? []),
     ];
 
     const imgData = octx.getImageData(0, 0, isw, ish);
     const data = imgData.data;
+
+    if (options.excludeRects && options.excludeRects.length > 0) {
+      for (const ex of options.excludeRects) {
+        const x0 = Math.max(0, Math.round(ex.sx));
+        const y0 = Math.max(0, Math.round(ex.sy));
+        const x1 = Math.min(isw, Math.round(ex.sx + ex.sw));
+        const y1 = Math.min(ish, Math.round(ex.sy + ex.sh));
+        for (let py = y0; py < y1; py++) {
+          for (let px = x0; px < x1; px++) {
+            const p = (py * isw + px) * 4;
+            data[p] = baseBg[0];
+            data[p + 1] = baseBg[1];
+            data[p + 2] = baseBg[2];
+            data[p + 3] = 255;
+          }
+        }
+      }
+    }
+
+    if (!options.bgColors && options.autoCornerBg !== false) {
+      const corners: [number, number][] = [
+        [0, 0],
+        [isw - 1, 0],
+        [0, ish - 1],
+        [isw - 1, ish - 1],
+      ];
+      for (const [cx, cy] of corners) {
+        const p = (cy * isw + cx) * 4;
+        const cRgb: RgbColor = [data[p], data[p + 1], data[p + 2]];
+        if (colorDistance(cRgb[0], cRgb[1], cRgb[2], baseBg) <= 48) {
+          targets.push(cRgb);
+        }
+      }
+    }
+
     const total = isw * ish;
     const removed = new Uint8Array(total);
     const queue = new Int32Array(total);

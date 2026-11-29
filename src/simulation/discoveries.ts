@@ -364,6 +364,7 @@ export function diffuseDiscoveriesDaily(state: SimulationState): void {
 
   const livingSet = new Set(state.agents.map((a) => a.id));
   const hasSchool = isBuildingOperational(state, 'school');
+  const hasUniversity = isBuildingOperational(state, 'university');
   const hasMarket = isBuildingOperational(state, 'market');
   const pedagogyBonus = state.discoveries!.some((d) => d.id === 'educacion_publica' && d.diffusionPct >= 20) ? 2 : 1;
 
@@ -387,13 +388,13 @@ export function diffuseDiscoveriesDaily(state: SimulationState): void {
       const sameJobKnower = state.agents.some(
         (other) => knowerSet.has(other.id) && other.job === agent.job
       );
-      if (mentorKnows || partnerKnows || (sameJobKnower && Math.random() < 0.35)) {
+      if (mentorKnows || partnerKnows || (sameJobKnower && Math.random() < (hasUniversity ? 0.55 : 0.35))) {
         newlyLearned.push(agent);
       }
     }
 
-    // 2. Difusión escolar y de mercado (gradual, según tamaño y presencia de docentes)
-    const schoolSlots = (hasSchool ? 2 : 0) * pedagogyBonus + (hasMarket ? 1 : 0);
+    // 2. Difusión escolar, universitaria y de mercado (gradual, según tamaño y presencia de docentes)
+    const schoolSlots = (hasSchool ? 2 : 0) * pedagogyBonus + (hasUniversity ? 3 : 0) + (hasMarket ? 1 : 0);
     if (schoolSlots > 0) {
       let added = 0;
       for (const agent of state.agents) {

@@ -382,7 +382,7 @@ export function computeEmergentDistricts(state: SimulationState): DistrictZone[]
   }
 
   const civic = state.specialBuildings.filter((b) =>
-    ['town_hall', 'school', 'infirmary', 'police_station', 'prison'].includes(b.type)
+    ['town_hall', 'school', 'university', 'infirmary', 'police_station', 'prison'].includes(b.type)
   );
   if (civic.length >= 2 || (state.plaza && civic.length >= 1)) {
     const pts = [
@@ -431,6 +431,7 @@ export function computeSocietyIndicatorsDaily(state: SimulationState): SocietyIn
 
   const hasPolice = isBuildingOperational(state, 'police_station');
   const hasSchool = isBuildingOperational(state, 'school');
+  const hasUniversity = isBuildingOperational(state, 'university');
   const hasHospital = isBuildingOperational(state, 'infirmary');
   const hasApothecary = isBuildingOperational(state, 'apothecary');
   const guards = state.agents.filter((a) => a.job === 'Guardián' || a.job === 'Comisario').length;
@@ -452,6 +453,7 @@ export function computeSocietyIndicatorsDaily(state: SimulationState): SocietyIn
   const educationAccess = clamp(
     Math.round(
       (hasSchool ? 35 : 8) +
+        (hasUniversity ? 22 : 0) +
         Math.min(35, state.agents.filter((a) => a.job === 'Maestro' || a.job === 'Erudito').length * 15) +
         (state.agents.reduce((s, a) => s + a.education, 0) / pop) * 0.35
     ),

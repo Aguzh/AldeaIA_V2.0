@@ -22,9 +22,11 @@ import {
   collectTaxesAndRepayLoans,
   completeActiveConstruction,
   computeEra,
+  computeExpectedLifespan,
   computeSeason,
   computeUnlockedSkills,
   consumeConstructionResources,
+  consumePendingBabyName,
   craftToolsForAgent,
   createAnimal,
   createBridge,
@@ -52,6 +54,7 @@ import {
   DISEASE_CATALOG,
   electRepresentative,
   enforceLawViolation,
+  ensureGraveyardZone,
   ensureQwenControlledRepresentative,
   extinguishFire,
   findNextUsefulRoadSegment,
@@ -71,6 +74,7 @@ import {
   getTerrainZoneAt,
   GOLD_COIN_BACKING,
   grantBankLoan,
+  handleAgentDeath,
   hasAvailableOperatorForBuilding,
   HOUSE_SIZE_CAPACITIES,
   infectAgent,
@@ -82,6 +86,7 @@ import {
   isPointBlockedByStructures,
   isPointBlockedForAnimal,
   isPointBlockedForResource,
+  isPointInGraveyard,
   isPointInRiverOrBridge,
   isPointInRiverWater,
   isPointOnRoad,
@@ -836,7 +841,7 @@ test('Economía respaldada en Oro y Plata, Crónica ilimitada en estado, Defensa
   assert.ok(mRes && mRes.includes('cobre'));
 });
 
-test('Costos exactos de viviendas N1-N4, Plaza, Puente (sin sustituir maderas), Caminos y 13 Edificios', () => {
+test('Costos exactos de viviendas N1-N4, Plaza, Puente (sin sustituir maderas), Caminos y 14 Edificios', () => {
   assert.deepEqual(getHouseBuildCost('small'), { wood: 3 });
   assert.deepEqual(getHouseBuildCost('medium'), { wood: 4 });
   assert.deepEqual(getHouseBuildCost('large'), { wood: 6 });
@@ -848,7 +853,7 @@ test('Costos exactos de viviendas N1-N4, Plaza, Puente (sin sustituir maderas), 
   assert.deepEqual(getRoadTileCost('dirt', false), { wood: 1 });
   assert.deepEqual(getRoadTileCost('stone', false), { stone: 3 });
   assert.deepEqual(getRoadTileCost('reinforced', true), { stone: 2, wood: 3, copper: 1, iron: 1 });
-  assert.equal(Object.keys(SPECIAL_BUILDING_COSTS).length, 13);
+  assert.equal(Object.keys(SPECIAL_BUILDING_COSTS).length, 14);
   assert.deepEqual(getSpecialBuildingCost('bank', 1), {
     wood: 12,
     stone: 12,
@@ -1818,6 +1823,212 @@ test('Caminos funcionales conectados puerta a puerta sin tramos aislados ni sola
     assert.equal(manhattan, ROAD_GRID_SIZE, 'Cada paso del camino propuesto debe ser ortogonal contiguo');
   }
 });
+
+test('Progresión de eras por méritos estrictos y compuerta Civilización para Universidad N5', () => {
+  const state = createInitialState();
+  state.knowledge = 500;
+  const h1 = createHouseNearCenter(state, 'A', 'south', 'small', 480, 620);
+  const h2 = createHouseNearCenter(state, 'B', 'south', 'small', 560, 620);
+
+  // Con solo 2 casas N1 en Día 1 sin granja, aunque el Saber sea 500, NO debe saltar a civilización
+  assert.equal(computeEra(state.knowledge, state.houses, state), 'primitive');
+
+  // Subir 2 casas a N2 y tener día >= 2 o 1 granja -> avanza a Edad de Piedra
+  h1.level = 2;
+  h2.level = 2;
+  state.day = 2;
+  createSpecialBuilding(state, 'general_depot', 'A', 620, 620);
+  syncSpecialBuildingStaff(state);
+  assert.equal(computeEra(state.knowledge, state.houses, state), 'stone');
+
+  // Universidad bloqueada antes de Civilización (incluso con materiales suficientes)
+  const builder = state.agents[0];
+  builder.job = 'Constructor';
+  builder.constructionKnowledge = 95;
+  builder.inv = {
+    food: 10,
+    wood: 80,
+    pineWood: 40,
+    mapleWood: 40,
+    oakWood: 40,
+    stone: 80,
+    copper: 40,
+    iron: 40,
+    gold: 20,
+    silver: 20,
+  };
+  state.era = 'iron';
+  assert.equal(
+    validateAndComputeConstructionPlan(state, builder, 'special', { specialType: 'university' }).ok,
+    false
+  );
+
+  // Cumplir méritos completos de Civilización -> desbloquea Civilización y Universidad
+  for (let i = 0; i < 7; i++) {
+    const h = createHouseNearCenter(state, `H${i}`, i % 2 === 0 ? 'south' : 'north', 'large');
+    h.level = i < 3 ? 4 : i < 6 ? 3 : 2;
+  }
+  state.farms.push(
+    createFarmPlot(state, 'south'),
+    createFarmPlot(state, 'south'),
+    createFarmPlot(state, 'south'),
+    createFarmPlot(state, 'north')
+  );
+  createPlaza(state, 'A');
+  createBridge(state, 'A');
+  for (let i = 0; i < 20; i++) {
+    state.roads.push({
+      id: 900 + i,
+      x: 420 + (i % 10) * ROAD_GRID_SIZE,
+      y: 590 + Math.floor(i / 10) * ROAD_GRID_SIZE,
+      roadType: 'stone',
+      lit: false,
+      hasLamp: false,
+      durability: 100,
+    });
+  }
+  const neededTypes = ['market', 'carpentry', 'forge', 'school', 'infirmary', 'town_hall'] as const;
+  for (const t of neededTypes) {
+    createSpecialBuilding(state, t, 'A');
+  }
+  while (state.agents.length < 18) {
+    spawnSettlers(state, 1);
+  }
+  syncSpecialBuildingStaff(state);
+  const baseDisc = {
+    description: 'd',
+    requirementsSummary: 'r',
+    benefitsSummary: 'b',
+    costTradeoffSummary: 'c',
+    authorId: 1,
+    authorName: 'A',
+    authorJob: 'Erudito' as const,
+    knownByAgentIds: [1],
+    diffusionPct: 100,
+    status: 'diffused' as const,
+  };
+  state.discoveries = [
+    { ...baseDisc, id: 'd1', name: 'Rueda', category: 'ingenieria', era: 'stone', discoveredDay: 5 },
+    { ...baseDisc, id: 'd2', name: 'Brújula', category: 'oficio', era: 'wood', discoveredDay: 8 },
+    { ...baseDisc, id: 'd3', name: 'Acero', category: 'sociedad', era: 'iron', discoveredDay: 12 },
+  ];
+  assert.equal(computeEra(state.knowledge, state.houses, state), 'civilization');
+  state.era = 'civilization';
+  builder.assignedBuildingId = null;
+  builder.job = 'Constructor';
+  builder.constructionKnowledge = 95;
+  assert.equal(
+    validateAndComputeConstructionPlan(state, builder, 'special', { specialType: 'university' }).ok,
+    true
+  );
+});
+
+test('Expectativa de vida realista, muerte con duelo familiar/comunitario, entierro en cementerio y suelo sagrado no edificable', () => {
+  const state = createInitialState();
+  const gy = ensureGraveyardZone(state);
+  assert.equal(isPointInGraveyard(state, gy.x + 20, gy.y + 20), true);
+  assert.equal(isPointBlockedByStructures(state, gy.x + 30, gy.y + 30, 6), true);
+
+  const leader = state.agents[0];
+  const partner = state.agents[1];
+  const child = state.agents[2];
+  const famHouse = createHouseNearCenter(state, leader.name, 'south', 'medium', 520, 620);
+  leader.houseId = famHouse.id;
+  partner.houseId = famHouse.id;
+  child.houseId = famHouse.id;
+  leader.ageYears = 109;
+  leader.expectedLifespan = 78;
+  leader.partnerId = partner.id;
+  partner.partnerId = leader.id;
+  leader.familyId = 'FAM-1';
+  partner.familyId = 'FAM-1';
+  child.familyId = 'FAM-1';
+  child.fatherId = leader.id;
+  state.representativeAgentId = leader.id;
+
+  const hBeforePartner = partner.happiness;
+  const hBeforeChild = child.happiness;
+
+  // Avance diario por encima de 105 años provoca muerte natural inevitable
+  state.day = 107;
+  advanceDayAging(state);
+  assert.equal(state.agents.some((a) => a.id === leader.id), false);
+  assert.equal(gy.graves.length >= 1, true);
+  assert.equal(gy.graves.some((g) => g.name === leader.name && g.wasImportant), true);
+  assert.ok(partner.happiness < hBeforePartner, 'La pareja debe sufrir duelo por la pérdida');
+  assert.ok(child.happiness < hBeforeChild, 'El hijo/rama familiar debe sufrir duelo por la pérdida');
+  assert.equal(partner.emotion, 'sad');
+  assert.equal(gy.lastGhostTriggerDay, state.day);
+
+  const exp = computeExpectedLifespan(state, partner);
+  assert.ok(exp >= 55 && exp <= 98, `Expectativa realista fuera de rango: ${exp}`);
+});
+
+test('Relevo automático de edificio cuando el operario se jubila (sin quedar bloqueado OBSOLETO)', () => {
+  const state = createInitialState();
+  const market = createSpecialBuilding(state, 'market', 'Mateo', 620, 620)!;
+  const elderWorker = state.agents[0];
+  const youngAdult = state.agents[1];
+  elderWorker.job = 'Comerciante';
+  elderWorker.ageYears = 66;
+  elderWorker.isRetired = true;
+  elderWorker.isElder = true;
+  elderWorker.assignedBuildingId = market.id;
+  market.staffIds = [elderWorker.id];
+  market.isOperational = false;
+
+  youngAdult.isChild = false;
+  youngAdult.isRetired = false;
+  youngAdult.ageYears = 24;
+  youngAdult.assignedBuildingId = null;
+
+  syncSpecialBuildingStaff(state);
+  assert.equal(market.staffIds.includes(elderWorker.id), false, 'El jubilado debe liberar la plaza');
+  assert.equal(market.staffIds.length, 1, 'Otro adulto libre debe asumir el comercio automáticamente');
+  assert.equal(market.isOperational, true);
+});
+
+test('Directivas Qwen 2.5: purga por edad (>100 años) y nombre del próximo hijo de pareja específica', () => {
+  const state = createInitialState();
+  const ancient = state.agents[0];
+  ancient.ageYears = 105;
+  const adult = state.agents[1];
+  adult.ageYears = 28;
+  const father = state.agents[2];
+  father.name = 'Mateo';
+  father.sex = 'M';
+  father.ageYears = 26;
+  const mother = state.agents[3];
+  mother.name = 'Vera';
+  mother.sex = 'F';
+  mother.ageYears = 25;
+  father.partnerId = mother.id;
+  mother.partnerId = father.id;
+
+  const names = state.agents.map((a) => a.name);
+  const purgeRes = interpretQwenDirective('mata a todos los aldeanos mayores de 100 años', names, state);
+  assert.ok(purgeRes.actions.some((a) => a.type === 'PURGE_VILLAGERS_BY_AGE' && a.minAge === 100));
+  applyQwenActions(state, purgeRes.actions, () => 0);
+  assert.equal(state.agents.some((a) => a.id === ancient.id), false);
+  assert.equal(state.agents.some((a) => a.id === adult.id), true);
+  assert.ok((state.graveyard?.graves.length ?? 0) >= 1);
+
+  const nameRes = interpretQwenDirective(
+    'El próximo hijo del aldeano Mateo y Vera quiero que se llame Tatatata',
+    state.agents.map((a) => a.name),
+    state
+  );
+  assert.ok(
+    nameRes.actions.some(
+      (a) => a.type === 'SET_NEXT_BABY_NAME' && a.childName === 'Tatatata'
+    )
+  );
+  applyQwenActions(state, nameRes.actions, () => 0);
+  const consumed = consumePendingBabyName(state, mother, father);
+  assert.equal(consumed, 'Tatatata');
+});
+
+
 
 
 

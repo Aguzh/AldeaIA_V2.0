@@ -75,93 +75,93 @@ const CHILD_VARIETY_SPRITES = {
 const CHILDREN_SHEET_VARIETY_BOYS: readonly ChildDirectionalSet[] = [
   {
     skinBand: 'light',
-    front: { sx: 27, sy: 8, sw: 68, sh: 112 },
-    back: { sx: 256, sy: 9, sw: 69, sh: 111 },
-    side: { sx: 614, sy: 12, sw: 58, sh: 108 },
+    front: { sx: 27, sy: 9, sw: 67, sh: 127 },
+    back: { sx: 257, sy: 9, sw: 67, sh: 126 },
+    side: { sx: 614, sy: 12, sw: 58, sh: 124 },
   },
   {
     skinBand: 'light',
-    front: { sx: 23, sy: 252, sw: 76, sh: 122 },
-    back: { sx: 253, sy: 252, sw: 76, sh: 122 },
+    front: { sx: 21, sy: 297, sw: 79, sh: 144 },
+    back: { sx: 252, sy: 297, sw: 79, sh: 144 },
   },
   {
     skinBand: 'light',
-    front: { sx: 379, sy: 252, sw: 59, sh: 122 },
-    back: { sx: 618, sy: 252, sw: 56, sh: 122 },
+    front: { sx: 378, sy: 297, sw: 61, sh: 144 },
+    back: { sx: 617, sy: 288, sw: 58, sh: 153 },
   },
   {
     skinBand: 'light',
-    front: { sx: 376, sy: 502, sw: 66, sh: 126 },
-    back: { sx: 614, sy: 506, sw: 63, sh: 120 },
+    front: { sx: 375, sy: 472, sw: 68, sh: 126 },
+    back: { sx: 613, sy: 472, sw: 65, sh: 124 },
   },
   {
     skinBand: 'medium',
-    front: { sx: 853, sy: 506, sw: 60, sh: 120 },
-    back: { sx: 1320, sy: 506, sw: 58, sh: 120 },
-    side: { sx: 1093, sy: 506, sw: 52, sh: 120 },
+    front: { sx: 852, sy: 472, sw: 62, sh: 126 },
+    back: { sx: 1319, sy: 488, sw: 60, sh: 104 },
+    side: { sx: 1092, sy: 487, sw: 54, sh: 109 },
   },
   {
     skinBand: 'medium',
-    front: { sx: 379, sy: 252, sw: 59, sh: 122 },
-    back: { sx: 618, sy: 252, sw: 56, sh: 122 },
+    front: { sx: 21, sy: 605, sw: 79, sh: 113 },
+    back: { sx: 252, sy: 606, sw: 79, sh: 113 },
   },
   {
     skinBand: 'dark',
-    front: { sx: 847, sy: 9, sw: 67, sh: 111 },
-    back: { sx: 967, sy: 9, sw: 67, sh: 111 },
-    side: { sx: 1090, sy: 12, sw: 55, sh: 108 },
+    front: { sx: 847, sy: 9, sw: 68, sh: 126 },
+    back: { sx: 967, sy: 9, sw: 67, sh: 128 },
+    side: { sx: 1090, sy: 12, sw: 55, sh: 124 },
   },
   {
     skinBand: 'dark',
-    front: { sx: 375, sy: 380, sw: 67, sh: 120 },
-    back: { sx: 614, sy: 380, sw: 63, sh: 120 },
+    front: { sx: 852, sy: 472, sw: 62, sh: 126 },
+    side: { sx: 1092, sy: 487, sw: 54, sh: 109 },
   },
 ];
 
 const CHILDREN_SHEET_VARIETY_GIRLS: readonly ChildDirectionalSet[] = [
   {
     skinBand: 'light',
-    front: { sx: 15, sy: 122, sw: 92, sh: 128 },
-    back: { sx: 245, sy: 122, sw: 92, sh: 128 },
-    side: { sx: 615, sy: 126, sw: 62, sh: 120 },
+    front: { sx: 14, sy: 150, sw: 93, sh: 126 },
+    back: { sx: 245, sy: 150, sw: 92, sh: 126 },
+    side: { sx: 615, sy: 150, sw: 62, sh: 126 },
   },
   {
     skinBand: 'light',
-    front: { sx: 22, sy: 506, sw: 77, sh: 120 },
-    back: { sx: 253, sy: 506, sw: 77, sh: 120 },
+    front: { sx: 21, sy: 486, sw: 79, sh: 110 },
+    back: { sx: 252, sy: 486, sw: 79, sh: 110 },
   },
   {
     skinBand: 'medium',
-    front: { sx: 22, sy: 506, sw: 77, sh: 120 },
-    back: { sx: 253, sy: 506, sw: 77, sh: 120 },
+    front: { sx: 21, sy: 486, sw: 79, sh: 110 },
+    back: { sx: 252, sy: 486, sw: 79, sh: 110 },
   },
   {
     skinBand: 'medium',
-    front: { sx: 846, sy: 126, sw: 70, sh: 120 },
-    back: { sx: 966, sy: 126, sw: 70, sh: 120 },
-    side: { sx: 1085, sy: 126, sw: 63, sh: 120 },
+    front: { sx: 845, sy: 149, sw: 71, sh: 126 },
+    back: { sx: 966, sy: 150, sw: 70, sh: 126 },
+    side: { sx: 1085, sy: 150, sw: 63, sh: 126 },
   },
   {
     skinBand: 'dark',
-    front: { sx: 846, sy: 126, sw: 70, sh: 120 },
-    back: { sx: 966, sy: 126, sw: 70, sh: 120 },
-    side: { sx: 1085, sy: 126, sw: 63, sh: 120 },
+    front: { sx: 845, sy: 149, sw: 71, sh: 126 },
+    back: { sx: 966, sy: 150, sw: 70, sh: 126 },
+    side: { sx: 1085, sy: 150, sw: 63, sh: 126 },
   },
   {
     skinBand: 'dark',
-    front: { sx: 377, sy: 626, sw: 64, sh: 96 },
-    back: { sx: 613, sy: 626, sw: 66, sh: 99 },
+    front: { sx: 376, sy: 608, sw: 66, sh: 136 },
+    back: { sx: 612, sy: 600, sw: 68, sh: 144 },
   },
   {
     skinBand: 'dark',
-    front: { sx: 494, sy: 626, sw: 68, sh: 99 },
-    back: { sx: 613, sy: 626, sw: 66, sh: 99 },
+    front: { sx: 493, sy: 599, sw: 70, sh: 145 },
+    back: { sx: 612, sy: 600, sw: 68, sh: 144 },
   },
   {
     skinBand: 'dark',
-    front: { sx: 851, sy: 626, sw: 66, sh: 94 },
-    back: { sx: 1319, sy: 626, sw: 62, sh: 91 },
-    side: { sx: 1087, sy: 626, sw: 57, sh: 98 },
+    front: { sx: 850, sy: 603, sw: 68, sh: 140 },
+    back: { sx: 1318, sy: 610, sw: 63, sh: 107 },
+    side: { sx: 1086, sy: 609, sw: 59, sh: 135 },
   },
 ];
 
@@ -280,20 +280,16 @@ export function drawChildVillager(
     }
     sprite = getCutoutSprite('childrenVariety', poseRect.sx, poseRect.sy, poseRect.sw, poseRect.sh, {
       mode: 'flood',
-      tolerance: 40,
-      extraBgColors: [
-        [148, 163, 173],
-        [139, 155, 165],
-        [164, 178, 187],
-      ],
+      tolerance: 22,
+      autoCornerBg: true,
     });
   } else if (visual.kind === 'villagersVariety') {
     poseRect = visual.rect;
     flipX = moving && motion.dx < -0.15;
     sprite = getCutoutSprite('villagersVariety', poseRect.sx, poseRect.sy, poseRect.sw, poseRect.sh, {
       mode: 'flood',
-      tolerance: 38,
-      extraBgColors: [[141, 153, 163], [120, 134, 147]],
+      tolerance: 22,
+      autoCornerBg: true,
     });
   } else {
     const bank = agent.sex === 'F' ? CHILD_SPRITES.girl : CHILD_SPRITES.boy;

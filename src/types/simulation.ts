@@ -107,7 +107,8 @@ export type SpecialBuildingType =
   | 'general_depot'
   | 'town_hall'
   | 'police_station'
-  | 'prison';
+  | 'prison'
+  | 'university';
 
 export type WoodGrade = 'pine' | 'maple' | 'oak';
 
@@ -421,6 +422,8 @@ export interface Agent {
   motherId?: number | null;
   fatherId?: number | null;
   birthDay?: number;
+  expectedLifespan?: number;
+  aiDirectiveUntilMinute?: number;
   jobsHeld?: JobType[];
   discoveriesAuthored?: string[];
   knownDiscoveries?: string[];
@@ -953,6 +956,36 @@ export interface EnginePerformanceStats {
   dailyAggregateMs: number;
 }
 
+export interface GraveRecord {
+  id: number;
+  agentId: number;
+  name: string;
+  ageYears: number;
+  job: JobType;
+  dayOfDeath: number;
+  cause: string;
+  wasImportant: boolean;
+  slotIndex: number;
+  variant: 'tomb' | 'crypt' | 'mound';
+}
+
+export interface GraveyardZone {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  graves: GraveRecord[];
+  lastGhostTriggerDay?: number;
+}
+
+export interface PendingBabyName {
+  id: number;
+  parentA: string;
+  parentB?: string;
+  childName: string;
+  createdDay: number;
+}
+
 export type SelectedEntity =
   | { kind: 'agent'; id: number }
   | { kind: 'house'; id: number }
@@ -960,7 +993,8 @@ export type SelectedEntity =
   | { kind: 'farm'; id: number }
   | { kind: 'animal'; id: number }
   | { kind: 'plaza' }
-  | { kind: 'bridge' };
+  | { kind: 'bridge' }
+  | { kind: 'graveyard' };
 
 export interface FloatingEffect {
   id: number;
@@ -1058,6 +1092,8 @@ export interface SimulationState {
   biographies?: AgentBiography[];
   decadeSummaries?: DecadeSummary[];
   perfStats?: EnginePerformanceStats;
+  graveyard?: GraveyardZone;
+  pendingBabyNames?: PendingBabyName[];
 }
 
 export type QwenAction =
@@ -1136,7 +1172,9 @@ export type QwenAction =
       good?: TradeGoodKey;
       amount?: number;
     }
-  | { type: 'MITIGATE_CRISIS' };
+  | { type: 'MITIGATE_CRISIS' }
+  | { type: 'PURGE_VILLAGERS_BY_AGE'; minAge: number; exclusive?: boolean }
+  | { type: 'SET_NEXT_BABY_NAME'; parentA: string; parentB?: string; childName: string };
 
 export interface BuildingOccupantBadge {
   agentId: number;

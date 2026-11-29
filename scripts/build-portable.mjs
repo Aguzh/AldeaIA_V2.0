@@ -17,6 +17,8 @@ export const PORTABLE_SPRITE_FILES = {
   childrenVariety: 'villagers-children-variety.jpg',
   catsBears: 'wildlife-cats-bears.jpg',
   dogFish: 'dog-and-fish.jpg',
+  university: 'university-campus.jpg',
+  graveyard: 'graveyard-kit.jpg',
 };
 
 function detectImageMime(buffer) {

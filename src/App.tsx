@@ -34,6 +34,7 @@ import {
   deleteSpecialBuilding,
   depositResourcesToHouse,
   electRepresentative,
+  ensureGraveyardZone,
   FOREST_MAX_X,
   formatResourceCost,
   getBuildingOccupancySnapshot,
@@ -515,6 +516,9 @@ export function hydrateSimulationState(parsed: Partial<SimulationState>): Simula
               assignedBuildingId: typeof a.assignedBuildingId === 'number' ? a.assignedBuildingId : null,
               activeConstruction: a.activeConstruction ?? null,
               birthDay: typeof a.birthDay === 'number' ? a.birthDay : Math.max(1, parsedDay - Math.round(finiteOr(a.ageYears, 20))),
+              expectedLifespan: typeof a.expectedLifespan === 'number' ? a.expectedLifespan : undefined,
+              aiDirectiveUntilMinute:
+                typeof a.aiDirectiveUntilMinute === 'number' ? a.aiDirectiveUntilMinute : undefined,
               familyId: typeof a.familyId === 'string' ? a.familyId : undefined,
               motherId: typeof a.motherId === 'number' ? a.motherId : undefined,
               fatherId: typeof a.fatherId === 'number' ? a.fatherId : undefined,
@@ -559,12 +563,20 @@ export function hydrateSimulationState(parsed: Partial<SimulationState>): Simula
         })
       : [],
     rainDrops: Array.isArray(parsed.rainDrops) && parsed.rainDrops.length > 0 ? parsed.rainDrops : base.rainDrops,
+    graveyard: parsed.graveyard
+      ? {
+          ...parsed.graveyard,
+          graves: Array.isArray(parsed.graveyard.graves) ? parsed.graveyard.graves : [],
+        }
+      : base.graveyard,
+    pendingBabyNames: Array.isArray(parsed.pendingBabyNames) ? parsed.pendingBabyNames : [],
     floatingEffects: [],
   };
 
   syncLegacyOllamaFromAIConfig(nextState);
   ensureCivilizationDefaults(nextState);
   ensureAllExpansionDefaults(nextState);
+  ensureGraveyardZone(nextState);
   syncSpecialBuildingStaff(nextState);
   recalculateEconomyReserve(nextState);
   electRepresentative(nextState);
@@ -1103,6 +1115,16 @@ export default function App() {
       y <= RIVER_BOTTOM_Y + 8
     ) {
       return { kind: 'bridge' };
+    }
+
+    if (
+      s.graveyard &&
+      x >= s.graveyard.x - 6 &&
+      x <= s.graveyard.x + s.graveyard.width + 6 &&
+      y >= s.graveyard.y - 16 &&
+      y <= s.graveyard.y + s.graveyard.height + 6
+    ) {
+      return { kind: 'graveyard' };
     }
 
     return null;
@@ -2222,6 +2244,17 @@ export default function App() {
             inspectedAnimal={inspectedAnimal}
             inspectedPlaza={inspectedPlaza}
             inspectedBridge={inspectedBridge}
+            inspectedGraveyard={selectedEntity?.kind === 'graveyard' ? (state.graveyard ?? null) : null}
+            graveyardGhostActive={Boolean(
+              state.graveyard &&
+                state.graveyard.graves.length > 0 &&
+                (isNightMinute(state.minute) ||
+                  state.weather === 'storm' ||
+                  state.weather === 'thunderstorm' ||
+                  state.lightningFlashTimer > 0 ||
+                  (typeof state.graveyard.lastGhostTriggerDay === 'number' &&
+                    state.day - state.graveyard.lastGhostTriggerDay <= 1))
+            )}
             inspectedAnimalOwnerName={inspectedAnimalOwnerName}
             inspectedAnimalRiderName={inspectedAnimalRiderName}
             populationCount={state.agents.length}

@@ -35,6 +35,7 @@ import {
 } from './terrainAndWater';
 import { preloadAllSpriteSheets } from './spriteLoader';
 import { drawWildlifeAnimals } from './wildlife';
+import { drawGraveyardGhost, drawGraveyardZone } from './graveyard';
 
 export interface CameraView {
   zoom: number;
@@ -87,7 +88,8 @@ export function renderWorldScene(
   drawRiverFish(ctx, state.animals, state.selectedEntity, animPhase);
   drawBridge(ctx, state.bridge, state.selectedEntity?.kind === 'bridge', state.era);
 
-  // 5. Cultivos, plaza, casas, edificios especiales, cabezas de ocupantes y naturaleza
+  // 5. Cementerio sagrado, cultivos, plaza, casas, edificios especiales, cabezas de ocupantes y naturaleza
+  drawGraveyardZone(ctx, state, isNight, state.selectedEntity?.kind === 'graveyard');
   drawBuildingsAndFarms(
     ctx,
     state,
@@ -119,9 +121,10 @@ export function renderWorldScene(
     }
   }
 
-  // 8. Efectos: fuego, vínculos familiares, flotantes, clima e iluminación atmosférica
+  // 8. Efectos: fuego, vínculos familiares, fantasma del cementerio, flotantes, clima e iluminación atmosférica
   drawFires(ctx, state.fires, state.minute);
   drawFamilyHighlightOverlay(ctx, state);
+  drawGraveyardGhost(ctx, state, isNight, animPhase);
   drawFloatingEffects(ctx, state.floatingEffects);
   drawWeatherEffects(ctx, state, animPhase);
   drawAtmosphericLighting(ctx, state, isNight, occupiedHouseIds);

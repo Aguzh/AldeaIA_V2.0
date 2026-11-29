@@ -11,6 +11,7 @@ import type {
   SpecialBuildingType,
 } from '../types/simulation';
 import { drawSpriteFrame, getCutoutSprite, type SpriteRect } from './spriteLoader';
+import { drawUniversityCampus } from './university';
 
 const HOUSE_SPRITES: Record<House['size'], Record<1 | 2 | 3 | 4, SpriteRect>> = {
   small: {
@@ -52,6 +53,7 @@ const SPECIAL_SPRITES: Record<
   prison: { rect: { sx: 1018, sy: 710, sw: 153, sh: 159 }, dx: -28, dy: -39, dw: 56, dh: 58 },
   infirmary: { rect: HOUSE_SPRITES.large[2], dx: -31, dy: -46, dw: 62, dh: 66 },
   school: { rect: HOUSE_SPRITES.large[3], dx: -31, dy: -46, dw: 62, dh: 66 },
+  university: { rect: { sx: 515, sy: 39, sw: 379, sh: 323 }, dx: -42, dy: -64, dw: 84, dh: 78 },
 };
 
 const CROP_SPRITES = {
@@ -456,27 +458,36 @@ export function drawSpecialBuilding(
   ctx.fillRect(-31 + Math.round(shadow.dx), 14 + Math.min(4, Math.round(shadow.dy)), 62, 7);
 
   const spec = SPECIAL_SPRITES[b.type];
-  const buildingSprite = getCutoutSprite(
-    'buildings',
-    spec.rect.sx,
-    spec.rect.sy,
-    spec.rect.sw,
-    spec.rect.sh,
-    spec.isDock
-      ? {
-          mode: 'flood',
-          tolerance: 46,
-          extraBgColors: [
-            [63, 115, 173],
-            [52, 102, 165],
-            [74, 130, 190],
-          ],
-        }
-      : { mode: 'flood', tolerance: 36 }
-  );
+  if (b.type === 'university') {
+    drawUniversityCampus(ctx, b, isNight, season, animPhase);
+  } else {
+    const buildingSprite = getCutoutSprite(
+      'buildings',
+      spec.rect.sx,
+      spec.rect.sy,
+      spec.rect.sw,
+      spec.rect.sh,
+      spec.isDock
+        ? {
+            mode: 'flood',
+            tolerance: 46,
+            extraBgColors: [
+              [63, 115, 173],
+              [52, 102, 165],
+              [74, 130, 190],
+            ],
+          }
+        : b.type === 'town_hall'
+          ? {
+              mode: 'flood',
+              tolerance: 36,
+              excludeRects: [{ sx: 0, sy: 0, sw: 45, sh: 140 }],
+            }
+          : { mode: 'flood', tolerance: 36 }
+    );
 
-  if (buildingSprite) {
-    drawSpriteFrame(ctx, buildingSprite, spec.dx, spec.dy, spec.dw, spec.dh);
+    if (buildingSprite) {
+      drawSpriteFrame(ctx, buildingSprite, spec.dx, spec.dy, spec.dw, spec.dh);
 
     // Emblemas distintivos en Enfermería y Escuela para lectura inmediata del rol
     if (b.type === 'infirmary') {
@@ -851,6 +862,7 @@ export function drawSpecialBuilding(
         break;
       }
     }
+    }
   }
 
   drawStructureWearOverlay(ctx, -26, -15, 52, 30, b.durability, b.maintenanceStatus);
@@ -884,13 +896,15 @@ export function drawSpecialBuilding(
   const labelY =
     b.type === 'town_hall'
       ? -78
-      : b.type === 'bank'
-        ? -62
-        : b.type === 'forge'
-          ? -48
-          : b.type === 'general_depot' || b.type === 'dock' || b.type === 'bakery' || b.type === 'carpentry'
-            ? -37
-            : -44;
+      : b.type === 'university'
+        ? -70
+        : b.type === 'bank'
+          ? -62
+          : b.type === 'forge'
+            ? -48
+            : b.type === 'general_depot' || b.type === 'dock' || b.type === 'bakery' || b.type === 'carpentry'
+              ? -37
+              : -44;
   const short = SPECIAL_BUILDING_LABELS[b.type].short;
   ctx.fillStyle = 'rgba(15, 23, 42, 0.64)';
   ctx.fillRect(-24, labelY, 48, 9);

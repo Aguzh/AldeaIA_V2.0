@@ -16,12 +16,15 @@ import type {
   FarmPlot,
   FireHazard,
   FishVariant,
+  GraveRecord,
+  GraveyardZone,
   House,
   HouseStorage,
   JobMasteryTier,
   JobType,
   LogEntry,
   MaintenanceStatus,
+  PendingBabyName,
   PetitionEffectType,
   QwenAction,
   QwenPolicyState,
@@ -372,10 +375,10 @@ export const ERA_METADATA: Record<
   { label: string; minKnowledge: number; minHouses: number; maxHouseLevel: 1 | 2 | 3 | 4 }
 > = {
   primitive: { label: 'Era Primitiva', minKnowledge: 0, minHouses: 0, maxHouseLevel: 1 },
-  stone: { label: 'Edad de Piedra', minKnowledge: 30, minHouses: 2, maxHouseLevel: 2 },
-  wood: { label: 'Edad de Carpintería', minKnowledge: 85, minHouses: 4, maxHouseLevel: 3 },
-  iron: { label: 'Edad de Hierro', minKnowledge: 170, minHouses: 6, maxHouseLevel: 4 },
-  civilization: { label: 'Edad de Civilización', minKnowledge: 300, minHouses: 8, maxHouseLevel: 4 },
+  stone: { label: 'Edad de Piedra', minKnowledge: 45, minHouses: 2, maxHouseLevel: 2 },
+  wood: { label: 'Edad de Carpintería', minKnowledge: 125, minHouses: 4, maxHouseLevel: 3 },
+  iron: { label: 'Edad de Hierro', minKnowledge: 245, minHouses: 6, maxHouseLevel: 4 },
+  civilization: { label: 'Edad de Civilización', minKnowledge: 420, minHouses: 9, maxHouseLevel: 4 },
 };
 
 export const HOUSE_LEVEL_LABELS: Record<1 | 2 | 3 | 4, string> = {
@@ -391,6 +394,7 @@ export const SPECIAL_BUILDING_LABELS: Record<
 > = {
   infirmary: { label: 'Hospital', short: 'HOS', category: 'hospital', basePrice: 80 },
   school: { label: 'Escuela', short: 'ESC', category: 'school', basePrice: 70 },
+  university: { label: 'Universidad N5', short: 'UNI', category: 'school', basePrice: 220 },
   bank: { label: 'Banco Central', short: 'BCO', category: 'commerce', basePrice: 120 },
   market: { label: 'Mercado Central', short: 'MER', category: 'commerce', basePrice: 65 },
   bakery: { label: 'Panadería', short: 'PAN', category: 'commerce', basePrice: 45 },
@@ -407,6 +411,7 @@ export const SPECIAL_BUILDING_LABELS: Record<
 export const SPECIAL_BUILDING_STAFF_JOBS: Record<SpecialBuildingType, JobType[]> = {
   infirmary: ['Curandero'],
   school: ['Maestro', 'Erudito'],
+  university: ['Erudito', 'Maestro'],
   bank: ['Banquero'],
   market: ['Comerciante'],
   bakery: ['Panadero'],
@@ -446,6 +451,7 @@ export const SPECIAL_BUILDING_ALLOWED_STORAGE: Record<SpecialBuildingType, Array
   apothecary: ['food', 'medicine', 'coins'],
   infirmary: ['medicine', 'food', 'coins'],
   school: ['coins'],
+  university: ['coins'],
   town_hall: ['coins'],
   police_station: ['tools', 'coins'],
   prison: ['food', 'coins'],
@@ -705,18 +711,80 @@ export function toggleVillageLaw(
   return law;
 }
 
-export function computeEra(knowledge: number, houses: House[]): EraId {
+export function computeEra(
+  knowledge: number,
+  houses: House[],
+  state?: Pick<
+    SimulationState,
+    'farms' | 'specialBuildings' | 'plaza' | 'bridge' | 'roads' | 'agents' | 'discoveries' | 'day'
+  >
+): EraId {
   const houseCount = houses.length;
-  if (knowledge >= ERA_METADATA.civilization.minKnowledge && houseCount >= ERA_METADATA.civilization.minHouses) {
+  if (!state) {
+    if (knowledge >= ERA_METADATA.civilization.minKnowledge && houseCount >= ERA_METADATA.civilization.minHouses) {
+      return 'civilization';
+    }
+    if (knowledge >= ERA_METADATA.iron.minKnowledge && houseCount >= ERA_METADATA.iron.minHouses) {
+      return 'iron';
+    }
+    if (knowledge >= ERA_METADATA.wood.minKnowledge && houseCount >= ERA_METADATA.wood.minHouses) {
+      return 'wood';
+    }
+    if (knowledge >= ERA_METADATA.stone.minKnowledge && houseCount >= ERA_METADATA.stone.minHouses) {
+      return 'stone';
+    }
+    return 'primitive';
+  }
+
+  const hL2 = houses.filter((h) => h.level >= 2).length;
+  const hL3 = houses.filter((h) => h.level >= 3).length;
+  const hL4 = houses.filter((h) => h.level >= 4).length;
+  const opSpecial = state.specialBuildings.filter((b) => b.isOperational).length;
+  const pop = state.agents.length;
+  const farmCount = state.farms.length;
+  const roadCount = state.roads.length;
+  const discCount = state.discoveries?.length ?? 0;
+
+  if (
+    knowledge >= ERA_METADATA.civilization.minKnowledge &&
+    houseCount >= ERA_METADATA.civilization.minHouses &&
+    hL3 >= 4 &&
+    hL4 >= 2 &&
+    opSpecial >= 7 &&
+    state.plaza !== null &&
+    state.bridge !== null &&
+    roadCount >= 20 &&
+    pop >= 18 &&
+    discCount >= 3
+  ) {
     return 'civilization';
   }
-  if (knowledge >= ERA_METADATA.iron.minKnowledge && houseCount >= ERA_METADATA.iron.minHouses) {
+  if (
+    knowledge >= ERA_METADATA.iron.minKnowledge &&
+    houseCount >= ERA_METADATA.iron.minHouses &&
+    hL3 >= 3 &&
+    opSpecial >= 4 &&
+    state.plaza !== null &&
+    state.bridge !== null &&
+    roadCount >= 12 &&
+    pop >= 14
+  ) {
     return 'iron';
   }
-  if (knowledge >= ERA_METADATA.wood.minKnowledge && houseCount >= ERA_METADATA.wood.minHouses) {
+  if (
+    knowledge >= ERA_METADATA.wood.minKnowledge &&
+    houseCount >= ERA_METADATA.wood.minHouses &&
+    hL2 >= 2 &&
+    opSpecial >= 2 &&
+    (farmCount >= 2 || state.bridge !== null)
+  ) {
     return 'wood';
   }
-  if (knowledge >= ERA_METADATA.stone.minKnowledge && houseCount >= ERA_METADATA.stone.minHouses) {
+  if (
+    knowledge >= ERA_METADATA.stone.minKnowledge &&
+    houseCount >= ERA_METADATA.stone.minHouses &&
+    (farmCount >= 1 || state.day >= 2)
+  ) {
     return 'stone';
   }
   return 'primitive';
@@ -1094,54 +1162,48 @@ export function findOperatorCandidateForBuilding(
   type: SpecialBuildingType
 ): Agent | null {
   const validJobs = SPECIAL_BUILDING_STAFF_JOBS[type];
-  const freeMatched = state.agents.find(
-    (a) =>
-      !a.isChild &&
-      a.ageYears >= 15 &&
-      a.jailedDays <= 0 &&
-      validJobs.includes(a.job) &&
-      a.assignedBuildingId === null
-  );
-  if (freeMatched) return freeMatched;
+  const allowEldersForRole =
+    type === 'school' || type === 'university' || type === 'town_hall' || type === 'infirmary';
+  const isEligible = (a: Agent, allowRetired: boolean): boolean => {
+    if (a.isChild || a.ageYears < 15 || a.jailedDays > 0) return false;
+    if (a.assignedBuildingId !== null) return false;
+    if (!allowRetired && (a.isRetired || a.ageYears >= 65)) return false;
+    if (allowRetired && !allowEldersForRole && a.ageYears >= 68) return false;
+    return true;
+  };
 
-  // Buscar un adulto disponible que pueda asumir el oficio (no imprescindible en otro edificio)
-  const flexible = state.agents.find(
-    (a) =>
-      !a.isChild &&
-      a.ageYears >= 15 &&
-      a.jailedDays <= 0 &&
-      a.assignedBuildingId === null &&
-      (a.job === 'Recolector' ||
-        a.job === 'Aprendiz' ||
-        a.job === 'Leñador' ||
-        a.job === 'Agricultor')
-  );
-  if (flexible) return flexible;
+  for (const allowRetired of [false, true]) {
+    const freeMatched = state.agents.find(
+      (a) => isEligible(a, allowRetired) && validJobs.includes(a.job)
+    );
+    if (freeMatched) return freeMatched;
 
-  // Segundo nivel: cualquier otro adulto sin edificio asignado ni rol médico o de construcción activo
-  const secondary = state.agents.find(
-    (a) =>
-      !a.isChild &&
-      a.ageYears >= 15 &&
-      a.jailedDays <= 0 &&
-      a.assignedBuildingId === null &&
-      !a.activeConstruction &&
-      a.job !== 'Curandero' &&
-      a.job !== 'Constructor'
-  );
-  if (secondary) return secondary;
+    const flexible = state.agents.find(
+      (a) =>
+        isEligible(a, allowRetired) &&
+        (a.job === 'Recolector' ||
+          a.job === 'Aprendiz' ||
+          a.job === 'Leñador' ||
+          a.job === 'Agricultor')
+    );
+    if (flexible) return flexible;
 
-  // Último recurso (ej. aldea con 1 solo adulto): cualquiera sin edificio asignado ni obra activa
-  const fallback = state.agents.find(
-    (a) =>
-      !a.isChild &&
-      a.ageYears >= 15 &&
-      a.jailedDays <= 0 &&
-      a.assignedBuildingId === null &&
-      !a.activeConstruction &&
-      a.job !== 'Curandero'
-  );
-  return fallback ?? null;
+    const secondary = state.agents.find(
+      (a) =>
+        isEligible(a, allowRetired) &&
+        !a.activeConstruction &&
+        a.job !== 'Curandero' &&
+        a.job !== 'Constructor'
+    );
+    if (secondary) return secondary;
+
+    const fallback = state.agents.find(
+      (a) => isEligible(a, allowRetired) && !a.activeConstruction && a.job !== 'Curandero'
+    );
+    if (fallback) return fallback;
+  }
+
+  return null;
 }
 
 export function hasAvailableOperatorForBuilding(
@@ -1154,8 +1216,24 @@ export function hasAvailableOperatorForBuilding(
 export function syncSpecialBuildingStaff(state: SimulationState): void {
   const livingIds = new Set(state.agents.map((a) => a.id));
   for (const a of state.agents) {
-    if (a.assignedBuildingId !== null && !state.specialBuildings.some((b) => b.id === a.assignedBuildingId)) {
-      a.assignedBuildingId = null;
+    if (a.assignedBuildingId !== null) {
+      const assignedB = state.specialBuildings.find((b) => b.id === a.assignedBuildingId);
+      if (!assignedB) {
+        a.assignedBuildingId = null;
+      } else {
+        const unpaid = assignedB.unpaidMaintenanceDays ?? 0;
+        const ruined = unpaid >= PROGRESSIVE_WEAR_THRESHOLDS.inoperativeDays || (assignedB.durability ?? 100) <= 10;
+        const retiredBlocked =
+          Boolean(a.isRetired) &&
+          !['school', 'university', 'town_hall', 'infirmary'].includes(assignedB.type);
+        if (ruined || retiredBlocked) {
+          if (assignedB.ownerId === a.id) {
+            assignedB.ownerId = null;
+            assignedB.forSale = true;
+          }
+          a.assignedBuildingId = null;
+        }
+      }
     }
   }
 
@@ -1172,32 +1250,6 @@ export function syncSpecialBuildingStaff(state: SimulationState): void {
 
     const validJobs = SPECIAL_BUILDING_STAFF_JOBS[b.type];
     const staff: number[] = [];
-
-    // Si tiene dueño válido con oficio compatible, priorizarlo
-    if (b.ownerId !== null) {
-      const owner = state.agents.find((a) => a.id === b.ownerId && !a.isChild && a.jailedDays <= 0);
-      if (owner && validJobs.includes(owner.job)) {
-        owner.assignedBuildingId = b.id;
-        staff.push(owner.id);
-      }
-    }
-
-    for (const agent of state.agents) {
-      if (agent.isChild || agent.jailedDays > 0 || !livingIds.has(agent.id)) continue;
-      if (staff.includes(agent.id)) continue;
-      if (validJobs.includes(agent.job)) {
-        if (agent.assignedBuildingId === null || agent.assignedBuildingId === b.id) {
-          // Si ya tiene dueño exclusivo de comercio/muelle/banco/taller, no usurpa propiedad ajena salvo ser empleado o sin dueño
-          if (b.ownerId === null) {
-            b.ownerId = agent.id;
-            b.forSale = false;
-          }
-          agent.assignedBuildingId = b.id;
-          staff.push(agent.id);
-        }
-      }
-    }
-    b.staffIds = staff;
     const unpaidDays = b.unpaidMaintenanceDays ?? 0;
     if (typeof b.unpaidMaintenanceDays !== 'number') b.unpaidMaintenanceDays = 0;
     if (typeof b.maintenanceDebtCount !== 'number') b.maintenanceDebtCount = 0;
@@ -1206,7 +1258,61 @@ export function syncSpecialBuildingStaff(state: SimulationState): void {
     }
     if (typeof b.lastMaintenanceDay !== 'number') b.lastMaintenanceDay = state.day;
 
-    if (unpaidDays >= PROGRESSIVE_WEAR_THRESHOLDS.inoperativeDays || b.durability <= 10) {
+    const structureBroken = unpaidDays >= PROGRESSIVE_WEAR_THRESHOLDS.inoperativeDays || b.durability <= 10;
+
+    if (!structureBroken) {
+      // Si tiene dueño válido con oficio compatible, priorizarlo
+      if (b.ownerId !== null) {
+        const owner = state.agents.find(
+          (a) =>
+            a.id === b.ownerId &&
+            !a.isChild &&
+            a.jailedDays <= 0 &&
+            !(a.isRetired && !['school', 'university', 'town_hall', 'infirmary'].includes(b.type))
+        );
+        if (owner && validJobs.includes(owner.job)) {
+          owner.assignedBuildingId = b.id;
+          staff.push(owner.id);
+        } else if (b.ownerId !== null) {
+          b.ownerId = null;
+          b.forSale = true;
+        }
+      }
+
+      for (const agent of state.agents) {
+        if (agent.isChild || agent.jailedDays > 0 || !livingIds.has(agent.id)) continue;
+        if (agent.isRetired && !['school', 'university', 'town_hall', 'infirmary'].includes(b.type)) continue;
+        if (staff.includes(agent.id)) continue;
+        if (validJobs.includes(agent.job)) {
+          if (agent.assignedBuildingId === null || agent.assignedBuildingId === b.id) {
+            if (b.ownerId === null) {
+              b.ownerId = agent.id;
+              b.forSale = false;
+            }
+            agent.assignedBuildingId = b.id;
+            staff.push(agent.id);
+          }
+        }
+      }
+
+      // Reemplazo automático si el edificio quedó sin operario (jubilación/fallecimiento previo)
+      if (staff.length === 0) {
+        const replacement = findOperatorCandidateForBuilding(state, b.type);
+        if (replacement) {
+          setAgentJob(state, replacement, validJobs[0], `reemplazo en ${b.name}`);
+          replacement.assignedBuildingId = b.id;
+          if (b.ownerId === null) {
+            b.ownerId = replacement.id;
+            b.forSale = false;
+          }
+          staff.push(replacement.id);
+        }
+      }
+    }
+
+    b.staffIds = staff;
+
+    if (structureBroken) {
       b.efficiencyMultiplier = 0;
       b.isOperational = false;
     } else if (unpaidDays >= PROGRESSIVE_WEAR_THRESHOLDS.halfEfficiencyDays) {
@@ -3290,7 +3396,7 @@ export function resolvePetition(
             syncAgentSkills(agent);
           }
         }
-        state.era = computeEra(state.knowledge, state.houses);
+        state.era = computeEra(state.knowledge, state.houses, state);
         fulfillmentDetail = 'Cumplido: +30 Saber global y +6% Saber general por adulto.';
         break;
       }
@@ -3673,6 +3779,269 @@ export function generateDailyQwenSummary(state: SimulationState): string {
   return parts.join(' · ');
 }
 
+function doesGraveyardOverlapStructures(
+  state: Pick<SimulationState, 'houses' | 'farms' | 'specialBuildings' | 'plaza'>,
+  gx: number,
+  gy: number,
+  gw: number,
+  gh: number,
+  pad = 12
+): boolean {
+  const rectOverlaps = (b: StructureObstacleBounds) =>
+    gx - pad <= b.maxX && gx + gw + pad >= b.minX && gy - pad <= b.maxY && gy + gh + pad >= b.minY;
+
+  for (const h of state.houses ?? []) {
+    if (rectOverlaps(getHouseObstacleBounds(h, 0))) return true;
+  }
+  for (const f of state.farms ?? []) {
+    if (rectOverlaps(getFarmObstacleBounds(f, 0))) return true;
+  }
+  for (const b of state.specialBuildings ?? []) {
+    if (rectOverlaps(getSpecialBuildingObstacleBounds(b, 0))) return true;
+  }
+  if (state.plaza) {
+    if (
+      rectOverlaps({
+        minX: state.plaza.x - 62,
+        maxX: state.plaza.x + 62,
+        minY: state.plaza.y - 46,
+        maxY: state.plaza.y + 46,
+      })
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function ensureGraveyardZone(state: SimulationState): GraveyardZone {
+  const defaultW = 120;
+  const defaultH = 92;
+  if (!state.graveyard || typeof state.graveyard !== 'object') {
+    state.graveyard = {
+      x: 985,
+      y: 552,
+      width: defaultW,
+      height: defaultH,
+      graves: [],
+      lastGhostTriggerDay: undefined,
+    };
+  }
+  if (!Array.isArray(state.graveyard.graves)) {
+    state.graveyard.graves = [];
+  }
+  const gy = state.graveyard;
+  if (
+    gy.graves.length === 0 &&
+    doesGraveyardOverlapStructures(state, gy.x, gy.y, gy.width, gy.height, 8)
+  ) {
+    const candidates: Array<{ x: number; y: number }> = [
+      { x: 985, y: 552 },
+      { x: 975, y: 702 },
+      { x: 965, y: 268 },
+      { x: 825, y: 268 },
+      { x: 645, y: 268 },
+      { x: 435, y: 702 },
+      { x: 435, y: 268 },
+    ];
+    for (const c of candidates) {
+      if (!doesGraveyardOverlapStructures(state, c.x, c.y, gy.width, gy.height, 10)) {
+        gy.x = c.x;
+        gy.y = c.y;
+        break;
+      }
+    }
+  }
+  return gy;
+}
+
+export function isPointInGraveyard(
+  state: Pick<SimulationState, 'graveyard'>,
+  x: number,
+  y: number,
+  pad = 6
+): boolean {
+  const gy = state.graveyard;
+  if (!gy) return false;
+  return (
+    x >= gy.x - pad &&
+    x <= gy.x + gy.width + pad &&
+    y >= gy.y - pad &&
+    y <= gy.y + gy.height + pad
+  );
+}
+
+export function computeExpectedLifespan(
+  state: Pick<SimulationState, 'specialBuildings' | 'ecosystemHealth' | 'weather'>,
+  agent: Pick<Agent, 'id' | 'sex' | 'houseId' | 'traits'>
+): number {
+  const base = 74 + ((agent.id * 13 + (agent.sex === 'F' ? 3 : 0)) % 13);
+  const hasInfirmary = state.specialBuildings.some((b) => b.type === 'infirmary' && b.isOperational);
+  const hasApothecary = state.specialBuildings.some((b) => b.type === 'apothecary' && b.isOperational);
+  const houseBonus = agent.houseId !== null ? 2 : -5;
+  const traitBonus = agent.traits?.includes('trabajador') ? 3 : 0;
+  const ecoPenalty = (state.ecosystemHealth ?? 80) < 35 ? -3 : 0;
+  return clamp(base + (hasInfirmary ? 3 : 0) + (hasApothecary ? 2 : 0) + houseBonus + traitBonus + ecoPenalty, 64, 92);
+}
+
+export function consumePendingBabyName(
+  state: SimulationState,
+  mother: Agent,
+  father: Agent | null
+): string | null {
+  if (!Array.isArray(state.pendingBabyNames) || state.pendingBabyNames.length === 0) return null;
+  const mFirst = mother.name.split(' ')[0].toLowerCase();
+  const fFirst = father?.name.split(' ')[0].toLowerCase() ?? '';
+  const idx = state.pendingBabyNames.findIndex((entry) => {
+    const pA = entry.parentA.trim().toLowerCase();
+    const pB = entry.parentB?.trim().toLowerCase() ?? '';
+    const matchesA =
+      pA === mFirst ||
+      mother.name.toLowerCase().includes(pA) ||
+      (father ? pA === fFirst || father.name.toLowerCase().includes(pA) : false);
+    if (!matchesA) return false;
+    if (!pB) return true;
+    return (
+      pB === mFirst ||
+      mother.name.toLowerCase().includes(pB) ||
+      (father ? pB === fFirst || father.name.toLowerCase().includes(pB) : false)
+    );
+  });
+  if (idx === -1) return null;
+  const [matched] = state.pendingBabyNames.splice(idx, 1);
+  return matched.childName;
+}
+
+export function handleAgentDeath(
+  state: SimulationState,
+  deceased: Agent,
+  cause: string,
+  options?: { skipRemoveFromAgents?: boolean; skipPostSync?: boolean }
+): void {
+  if (deceased.activeConstruction) {
+    cancelActiveConstruction(state, deceased, cause, true);
+  }
+  transferInheritance(state, deceased);
+
+  for (const animal of state.animals) {
+    if (animal.riderId === deceased.id) animal.riderId = null;
+  }
+  for (const b of state.specialBuildings) {
+    if (b.ownerId === deceased.id) {
+      b.ownerId = null;
+      b.forSale = true;
+    }
+  }
+  deceased.assignedBuildingId = null;
+
+  const wasImportant = Boolean(
+    deceased.isRepresentative ||
+      deceased.isElder ||
+      deceased.importance >= 50 ||
+      deceased.job === 'Alcalde' ||
+      deceased.job === 'Comisario' ||
+      deceased.job === 'Maestro' ||
+      deceased.job === 'Erudito' ||
+      deceased.job === 'Curandero'
+  );
+
+  const gy = ensureGraveyardZone(state);
+  const slotIndex = gy.graves.length;
+  const variant: GraveRecord['variant'] = wasImportant
+    ? 'crypt'
+    : deceased.ageYears >= 60
+      ? 'tomb'
+      : 'mound';
+  gy.graves.push({
+    id: state.nextId++,
+    agentId: deceased.id,
+    name: deceased.name,
+    ageYears: deceased.ageYears,
+    job: deceased.job,
+    dayOfDeath: state.day,
+    cause,
+    wasImportant,
+    slotIndex,
+    variant,
+  });
+  gy.lastGhostTriggerDay = state.day;
+
+  const famAffectedNames: string[] = [];
+  for (const other of state.agents) {
+    if (other.id === deceased.id) continue;
+    const isPartner = other.id === deceased.partnerId || other.partnerId === deceased.id;
+    const isSameFamily =
+      isPartner ||
+      (deceased.familyId && other.familyId === deceased.familyId) ||
+      other.motherId === deceased.id ||
+      other.fatherId === deceased.id ||
+      other.id === deceased.motherId ||
+      other.id === deceased.fatherId ||
+      (deceased.houseId !== null && other.houseId === deceased.houseId);
+
+    if (isSameFamily) {
+      const drop = isPartner ? 28 : 18;
+      other.moodModifier = clamp(other.moodModifier - drop, -45, 45);
+      other.happiness = clamp(other.happiness - (isPartner ? 32 : 20), 0, 100);
+      other.emotion = isPartner || other.happiness < 55 ? 'sad' : deriveAgentEmotion(other, state.weather);
+      other.thought = `Lamento profundamente la partida de ${deceased.name}.`;
+      recordAgentMemory(
+        state,
+        other,
+        'family',
+        `Falleció mi familiar ${deceased.name} (${cause}).`,
+        'negative',
+        deceased.name
+      );
+      famAffectedNames.push(other.name);
+    } else if (wasImportant && !other.isChild) {
+      const isPeerOrMentee = other.mentorId === deceased.id || other.job === deceased.job;
+      const drop = isPeerOrMentee ? 14 : 9;
+      other.moodModifier = clamp(other.moodModifier - drop, -45, 45);
+      other.happiness = clamp(other.happiness - drop, 0, 100);
+      other.emotion = deriveAgentEmotion(other, state.weather);
+      if (isPeerOrMentee) {
+        other.thought = `El pueblo siente el vacío tras la muerte de ${deceased.name}.`;
+        recordAgentMemory(
+          state,
+          other,
+          'trauma',
+          `La aldea perdió a ${deceased.name} (${deceased.job}).`,
+          'negative',
+          deceased.name
+        );
+      }
+    }
+
+    if (other.partnerId === deceased.id) other.partnerId = null;
+    if (other.mentorId === deceased.id) other.mentorId = null;
+  }
+
+  if (wasImportant) {
+    archiveChronicleEvent(
+      state,
+      'social',
+      `Duelo en la aldea: falleció ${deceased.name} (${deceased.job}, ${deceased.ageYears} años, ${cause}).`
+    );
+  }
+
+  if (!options?.skipRemoveFromAgents) {
+    state.agents = state.agents.filter((a) => a.id !== deceased.id);
+  }
+
+  if (state.selectedAgentId === deceased.id) state.selectedAgentId = null;
+  if (state.selectedEntity?.kind === 'agent' && state.selectedEntity.id === deceased.id) {
+    state.selectedEntity = null;
+  }
+  if (state.highlightFamilyAgentId === deceased.id) state.highlightFamilyAgentId = null;
+
+  if (!options?.skipPostSync) {
+    syncSpecialBuildingStaff(state);
+    recalculateEconomyReserve(state);
+    electRepresentative(state);
+  }
+}
+
 export function advanceDayAging(
   state: SimulationState,
   createBabyFn?: (
@@ -3682,6 +4051,7 @@ export function advanceDayAging(
   ) => Agent
 ): { diedOfOldAge: number; becameAdult: number; births: number } {
   ensureCivilizationDefaults(state);
+  ensureGraveyardZone(state);
   let diedOfOldAge = 0;
   let becameAdult = 0;
   let births = 0;
@@ -3691,6 +4061,8 @@ export function advanceDayAging(
 
   for (const agent of state.agents) {
     agent.ageYears += agingYears;
+    const expected = computeExpectedLifespan(state, agent);
+    agent.expectedLifespan = expected;
 
     if (agent.jailedDays > 0) {
       agent.jailedDays = Math.max(0, agent.jailedDays - 1);
@@ -3751,12 +4123,17 @@ export function advanceDayAging(
         const father =
           state.agents.find((p) => p.id === agent.pregnancy?.partnerId) ?? null;
         agent.pregnancy = null;
+        const requestedBabyName = consumePendingBabyName(state, agent, father);
         let bornBaby: Agent;
         if (createBabyFn) {
           bornBaby = createBabyFn(state, agent, father);
+          if (requestedBabyName) {
+            bornBaby.name = requestedBabyName;
+            bornBaby.lastQwenDecision = `Nombre asignado por directiva: ${requestedBabyName}.`;
+          }
         } else {
           const childSex: 'M' | 'F' = Math.random() < 0.5 ? 'M' : 'F';
-          const childName = pickQwenBabyName(childSex, state);
+          const childName = requestedBabyName ?? pickQwenBabyName(childSex, state);
           const childId = state.nextId++;
           bornBaby = {
             ...agent,
@@ -3809,7 +4186,9 @@ export function advanceDayAging(
             exPartnerIds: [],
             parents: father ? `${agent.name} & ${father.name}` : agent.name,
             childrenCount: 0,
-            lastQwenDecision: `Qwen 2.5 eligió el nombre ${childName} tras 3 días de embarazo.`,
+            lastQwenDecision: requestedBabyName
+              ? `Nombre asignado por directiva: ${childName} tras 3 días de embarazo.`
+              : `Qwen 2.5 eligió el nombre ${childName} tras 3 días de embarazo.`,
             qwenPlan: 'Crecer protegido en familia',
             thought: 'Recién nacido en la aldea.',
             importance: 10,
@@ -3841,17 +4220,23 @@ export function advanceDayAging(
       }
     }
 
-    if (agent.ageYears >= 82) {
-      agent.health = clamp(agent.health - 8, 0, 100);
+    // Senescencia realista según expectativa de vida y condiciones de la aldea
+    if (agent.ageYears >= expected - 4) {
+      const over = Math.max(0, agent.ageYears - expected);
+      const drain = 4 + over * 4.5 + (agent.ageYears >= 95 ? 18 : 0);
+      agent.health = clamp(agent.health - drain, 0, 100);
+    }
+    if (
+      agent.ageYears >= 105 ||
+      (agent.ageYears >= expected + 5 && Math.random() < clamp(0.18 + (agent.ageYears - expected) * 0.14, 0, 1))
+    ) {
+      agent.health = 0;
     }
 
     if (agent.health <= 0) {
       diedOfOldAge += 1;
-      if (agent.activeConstruction) {
-        cancelActiveConstruction(state, agent, 'fallecimiento', true);
-      }
-      transferInheritance(state, agent);
       const cause = agent.illness ? `por ${agent.illness.name}` : `a los ${agent.ageYears} años`;
+      handleAgentDeath(state, agent, cause, { skipRemoveFromAgents: true, skipPostSync: true });
       addLog(state, `${agent.name} falleció ${cause}.`, 'rose');
       emitSimEvent(state, 'death', `${agent.name} falleció ${cause}`, agent.id);
       pushSoundCue(state, 'sadness');
@@ -3865,7 +4250,7 @@ export function advanceDayAging(
 
   for (const baby of newbornList) {
     survivors.push(baby);
-    addLog(state, `¡Nació ${baby.name} (${baby.parents}) tras 3 días de gestación! Nombre elegido por Qwen 2.5.`, 'emerald');
+    addLog(state, `¡Nació ${baby.name} (${baby.parents}) tras 3 días de gestación!`, 'emerald');
     pushSoundCue(state, 'celebration');
   }
 
@@ -4100,39 +4485,11 @@ export function killAgent(state: SimulationState, agentId: number): string | nul
   const target = state.agents.find((a) => a.id === agentId);
   if (!target) return null;
 
-  if (target.activeConstruction) {
-    cancelActiveConstruction(state, target, 'muerte por intervención', true);
-  }
-  transferInheritance(state, target);
-
-  if (target.partnerId !== null) {
-    const partner = state.agents.find((a) => a.id === target.partnerId);
-    if (partner) {
-      partner.partnerId = null;
-      partner.moodModifier = clamp(partner.moodModifier - 26, -45, 45);
-      partner.happiness = clamp(Math.min(partner.happiness - 36, 34), 0, 100);
-      partner.emotion = deriveAgentEmotion(partner, state.weather);
-      partner.thought = `Lamento profundamente la pérdida de ${target.name}.`;
-    }
-  }
-
-  for (const animal of state.animals) {
-    if (animal.riderId === target.id) animal.riderId = null;
-  }
-
-  state.agents = state.agents.filter((a) => a.id !== agentId);
-  syncSpecialBuildingStaff(state);
-  recalculateEconomyReserve(state);
-  electRepresentative(state);
-
-  if (state.selectedAgentId === agentId) state.selectedAgentId = null;
-  if (state.selectedEntity?.kind === 'agent' && state.selectedEntity.id === agentId) {
-    state.selectedEntity = null;
-  }
-  if (state.highlightFamilyAgentId === agentId) state.highlightFamilyAgentId = null;
+  handleAgentDeath(state, target, 'intervención divina');
 
   const msg = `${target.name} (${target.ageYears} años) murió por intervención divina.`;
   addLog(state, msg, 'rose');
+  emitSimEvent(state, 'death', msg, target.id);
   pushSoundCue(state, 'sadness');
   return msg;
 }
@@ -4204,7 +4561,7 @@ export function modifyAgentKnowledge(
   if (delta > 0) {
     const villageGain = Math.max(1, Math.round(delta * 0.4));
     state.knowledge += villageGain;
-    state.era = computeEra(state.knowledge, state.houses);
+    state.era = computeEra(state.knowledge, state.houses, state);
     agent.moodModifier = clamp(agent.moodModifier + 10, -45, 45);
     agent.happiness = clamp(agent.happiness + 10, 0, 100);
     agent.emotion = deriveAgentEmotion(agent, state.weather);
@@ -4281,6 +4638,7 @@ function isSpotClear(
   minDistFarm: number
 ): boolean {
   if (cy >= RIVER_TOP_Y - 22 && cy <= RIVER_BOTTOM_Y + 22) return false;
+  if (isPointInGraveyard(state, cx, cy, 34)) return false;
   if (state.plaza && Math.hypot(cx - state.plaza.x, cy - state.plaza.y) < minDistPlaza) return false;
   if (state.houses.some((h) => Math.hypot(cx - h.x, cy - h.y) < minDistHouse)) return false;
   if (state.specialBuildings.some((b) => Math.hypot(cx - b.x, cy - b.y) < minDistSpecial)) return false;
@@ -4373,6 +4731,7 @@ export function isPointBlockedByStructures(
   pad = 8,
   includeSpecialBuildings = true
 ): boolean {
+  if (isPointInGraveyard(state, x, y, pad)) return true;
   for (const h of state.houses) {
     if (isInsideBounds(x, y, getHouseObstacleBounds(h, pad))) return true;
   }
@@ -4403,6 +4762,7 @@ export function isPointBlockedForResource(
   pad = 10
 ): boolean {
   if (isPointInRiverOrBridge(y)) return true;
+  if (isPointInGraveyard(state, x, y, pad)) return true;
   if (state.bridge && isInsideBounds(x, y, getBridgeObstacleBounds(state.bridge, pad))) return true;
   if (isPointBlockedByStructures(state, x, y, pad, true)) return true;
   if (isPointOnRoad(state, x, y, Math.max(4, pad - 4))) return true;
@@ -4416,6 +4776,7 @@ export function isPointBlockedForAnimal(
   pad = 8
 ): boolean {
   if (isPointInRiverOrBridge(y)) return true;
+  if (isPointInGraveyard(state, x, y, pad)) return true;
   if (state.bridge && isInsideBounds(x, y, getBridgeObstacleBounds(state.bridge, pad))) return true;
   if (isPointBlockedByStructures(state, x, y, pad, true)) return true;
   return false;
@@ -5061,6 +5422,14 @@ export function validateAndComputeConstructionPlan(
     if (!st) {
       return { ok: false, reason: 'Tipo de edificio especial no especificado.', cost: {}, applyCarpentryDiscount: false };
     }
+    if (st === 'university' && state.era !== 'civilization') {
+      return {
+        ok: false,
+        reason: 'La Universidad (Nivel 5) requiere alcanzar la Edad de Civilización.',
+        cost: {},
+        applyCarpentryDiscount: false,
+      };
+    }
     const spec = SPECIAL_BUILDING_COSTS[st];
     const existingCount = state.specialBuildings.filter((b) => b.type === st).length;
     if (existingCount >= spec.maxCount) {
@@ -5303,7 +5672,7 @@ export function completeActiveConstruction(state: SimulationState, builder: Agen
   }
 
   const prevEra = state.era;
-  state.era = computeEra(state.knowledge, state.houses);
+  state.era = computeEra(state.knowledge, state.houses, state);
   if (completed) {
     relocateBlockedResourcesAndAnimals(state);
     trackNaturalProgress(state, 'constructions', 1);
@@ -5665,6 +6034,7 @@ export function addRoadTile(
   const { x: gx, y: gy } = snapToRoadGrid(x, y);
   const bridgeX = isBridgePassable(state) ? state.bridge!.x : null;
   if (isPointInRiverWater(gx, gy, bridgeX)) return null;
+  if (isPointInGraveyard(state, gx, gy, 8)) return null;
   if (isPointBlockedByStructures(state, gx, gy, 0, true)) return null;
   const exists = state.roads.some((r) => r.x === gx && r.y === gy);
   if (exists) return null;
@@ -6492,6 +6862,39 @@ export function interpretQwenDirective(
     return undefined;
   };
 
+  // 0.1 Directiva explícita para el próximo nacimiento: "El próximo hijo de Mateo y Vera quiero que se llame Tatatata"
+  const babyNameRawMatch = qRaw.match(
+    /(?:pr[oó]xim[oa]|siguiente)\s+(?:hij[oa]|beb[eé])\s+(?:del?\s+(?:aldean[oa]\s+)?)?([a-záéíóúüñ]+)(?:\s+[a-záéíóúüñ]\.?)?(?:\s+y\s+(?:de\s+)?([a-záéíóúüñ]+)(?:\s+[a-záéíóúüñ]\.?)?)?.*?\b(?:se\s+llame|llamarse|llame|nombre(?:\s+sea)?|llamarl[oa])\s+["'«]?([a-záéíóúüñ0-9_-]{2,28})["'»]?/i
+  );
+  if (babyNameRawMatch) {
+    const rawA = babyNameRawMatch[1].trim();
+    const rawB = babyNameRawMatch[2]?.trim();
+    const parentA = rawA.charAt(0).toUpperCase() + rawA.slice(1);
+    const parentB = rawB ? rawB.charAt(0).toUpperCase() + rawB.slice(1) : undefined;
+    const rawChild = babyNameRawMatch[3].trim();
+    const childName = rawChild.charAt(0).toUpperCase() + rawChild.slice(1);
+    actions.push({ type: 'SET_NEXT_BABY_NAME', parentA, parentB, childName });
+    summaryParts.push(
+      `nombre "${childName}" reservado para el próximo hijo de ${parentA}${parentB ? ` y ${parentB}` : ''}`
+    );
+  }
+
+  // 0.2 Purga por edad solicitada explícitamente (ej. "mata a todos los aldeanos mayores de 100 años")
+  const agePurgeMatch = q.match(
+    /\b(?:mata|matar|elimina|eliminar|sacrifica|sacrificar|purga|purgar|borra|borrar)\b.*?(?:\b(?:mayor(?:es)?\s*(?:de|a)|con\s*mas\s*de|de\s*mas\s*de|>=|>)\s*(\d{1,3})|\b(\d{1,3})\s*anos?\s*o\s*mas)\b/
+  );
+  if (agePurgeMatch && (q.includes('aldean') || q.includes('poblador') || q.includes('habitant') || q.includes('person') || q.includes('ancian') || q.includes('todos'))) {
+    const minAge = clamp(Number(agePurgeMatch[1] ?? agePurgeMatch[2]), 1, 150);
+    const exclusive =
+      (q.includes('mayor de') || q.includes('mayores de') || q.includes('mas de') || q.includes('>')) &&
+      !q.includes('o mas') &&
+      !q.includes('>=');
+    actions.push({ type: 'PURGE_VILLAGERS_BY_AGE', minAge, exclusive });
+    summaryParts.push(
+      `purga de aldeanos ${exclusive ? `mayores de ${minAge}` : `de ${minAge} o más`} años`
+    );
+  }
+
   // Detección explícita de cambio de trabajo masivo / fraccional / numérico (ej. "cambia el trabajo de la mitad de los pobladores")
   const isMassJobChange =
     !matchedName &&
@@ -6502,7 +6905,7 @@ export function interpretQwenDirective(
         q
       ));
 
-  if (matchedName && !isMassJobChange) {
+  if (matchedName && !isMassJobChange && !babyNameRawMatch && !agePurgeMatch) {
     const job = detectJobInText(q);
     let action: NonNullable<Extract<QwenAction, { type: 'DIRECT_VILLAGER' }>['action']> | undefined;
     if (q.includes('pareja') || q.includes('divor') || q.includes('separar')) action = 'switch_partner';
@@ -6800,12 +7203,13 @@ export function interpretQwenDirective(
   }
 
   const wantsMoreChildren =
-    (/\b(tener|tengan|tenga|hacer|hagan|quiero|permitir|permite|habilita|aumenta|subir|mas|fomentar)\b/.test(q) &&
+    !babyNameRawMatch &&
+    ((/\b(tener|tengan|tenga|hacer|hagan|quiero|permitir|permite|habilita|aumenta|subir|mas|fomentar)\b/.test(q) &&
       /\b(hj?ij[oa]s?|bebes?|crias?|nacimientos?|natalidad|descendencia|embarazos?)\b/.test(q) &&
       !q.includes('no reproduc') &&
       !q.includes('menos hijo') &&
       !q.includes('prohibir')) ||
-    /\b(reproduzcan|reproducirse|mas hj?ij[oa]s?)\b/.test(q);
+      /\b(reproduzcan|reproducirse|mas hj?ij[oa]s?)\b/.test(q));
 
   if (
     wantsMoreChildren ||
@@ -6847,6 +7251,10 @@ export function interpretQwenDirective(
   if (q.includes('enfermer') || q.includes('hospital') || q.includes('clinica')) {
     actions.push({ type: 'BUILD_SPECIAL', buildingType: 'infirmary' });
     summaryParts.push('construcción de Hospital');
+  }
+  if (q.includes('universidad') || q.includes('facultad') || q.includes('campus')) {
+    actions.push({ type: 'BUILD_SPECIAL', buildingType: 'university' });
+    summaryParts.push('construcción de Universidad N5');
   }
   if (q.includes('escuela') || q.includes('bibliot') || q.includes('academia')) {
     actions.push({ type: 'BUILD_SPECIAL', buildingType: 'school' });
@@ -6934,6 +7342,9 @@ export function interpretQwenDirective(
       !q.includes('puente') &&
       !q.includes('banco') &&
       !q.includes('escuela') &&
+      !q.includes('universidad') &&
+      !q.includes('facultad') &&
+      !q.includes('campus') &&
       !q.includes('mercado') &&
       !q.includes('enfermer') &&
       !q.includes('hospital') &&
@@ -6959,6 +7370,7 @@ export function interpretQwenDirective(
   const upgradeMatch = q.match(/(?:mejorar|mejora|mejoren|subir|ampliar)\s*(?:(\d+)\s*)?(?:casas?|viviendas?|refugios?)/);
   if (upgradeMatch || q.includes('mejorar') || q.includes('mejoren') || q.includes('subir nivel') || q.includes('ampliar')) {
     const specialUpgradeMap: Array<[string, SpecialBuildingType]> = [
+      ['universidad', 'university'],
       ['mercado', 'market'],
       ['panader', 'bakery'],
       ['carpinter', 'carpentry'],
@@ -6994,7 +7406,7 @@ export function interpretQwenDirective(
     summaryParts.push(preferredJob ? `asignación al oficio ${preferredJob}` : 'asignación activa de oficios');
   }
 
-  if (q.includes('evoluc') || q.includes('era') || q.includes('avanz') || q.includes('tecnolog') || q.includes('saber')) {
+  if (q.includes('evoluc') || /\bera\b/.test(q) || q.includes('avanz') || q.includes('tecnolog') || q.includes('saber')) {
     actions.push({ type: 'BOOST_EVOLUTION', knowledgeGain: 45 });
     actions.push({ type: 'SET_POLICIES', patch: { evolutionFocus: true } });
     summaryParts.push('impulso a la evolución de la especie y la aldea');
@@ -7447,6 +7859,32 @@ export function sanitizeQwenActions(rawActions: unknown): QwenAction[] {
       case 'MITIGATE_CRISIS':
         safe.push({ type: 'MITIGATE_CRISIS' });
         break;
+      case 'PURGE_VILLAGERS_BY_AGE': {
+        if (typeof raw.minAge === 'number' && Number.isFinite(raw.minAge)) {
+          safe.push({
+            type: 'PURGE_VILLAGERS_BY_AGE',
+            minAge: safeFiniteInt(raw.minAge, 100, 1, 150),
+            exclusive: typeof raw.exclusive === 'boolean' ? raw.exclusive : true,
+          });
+        }
+        break;
+      }
+      case 'SET_NEXT_BABY_NAME': {
+        if (
+          typeof raw.parentA === 'string' &&
+          raw.parentA.trim() &&
+          typeof raw.childName === 'string' &&
+          raw.childName.trim()
+        ) {
+          safe.push({
+            type: 'SET_NEXT_BABY_NAME',
+            parentA: raw.parentA.trim().slice(0, 40),
+            parentB: typeof raw.parentB === 'string' && raw.parentB.trim() ? raw.parentB.trim().slice(0, 40) : undefined,
+            childName: raw.childName.trim().slice(0, 30),
+          });
+        }
+        break;
+      }
     }
   }
 
@@ -7532,10 +7970,12 @@ export function applyQwenActions(
       }
       case 'RUN_CARAVANS': {
         let dispatched = 0;
+        const directiveUntil = state.day * 1440 + state.minute + 90;
         for (const agent of state.agents) {
           if (!agent.isChild && dispatched < 3) {
             agent.taskType = 'caravan';
             agent.taskTimer = 38;
+            agent.aiDirectiveUntilMinute = directiveUntil;
             agent.activity = getConciseTaskLabel('caravan');
             dispatched++;
           }
@@ -7653,6 +8093,7 @@ export function applyQwenActions(
           target.taskTimer = 0;
         }
         syncSpecialBuildingStaff(state);
+        target.aiDirectiveUntilMinute = state.day * 1440 + state.minute + 90;
         const desc = changes.length > 0 ? changes.join(' + ') : `reorganización de ${target.job}`;
         target.lastQwenDecision = `Orden directa de Qwen 2.5: ${desc}.`;
         target.qwenPlan = desc;
@@ -7868,6 +8309,11 @@ export function applyQwenActions(
           break;
         }
         const label = SPECIAL_BUILDING_LABELS[action.buildingType].label;
+        if (action.buildingType === 'university' && state.era !== 'civilization') {
+          executed.push(`${label} bloqueada: requiere Edad de Civilización`);
+          addLog(state, `${label} requiere alcanzar la Edad de Civilización.`, 'amber');
+          break;
+        }
         const spec = SPECIAL_BUILDING_COSTS[action.buildingType];
         const existingCount = state.specialBuildings.filter((b) => b.type === action.buildingType).length;
         if (existingCount >= spec.maxCount) {
@@ -8298,7 +8744,7 @@ export function applyQwenActions(
             syncAgentSkills(agent);
           }
         }
-        const newEra = computeEra(state.knowledge, state.houses);
+        const newEra = computeEra(state.knowledge, state.houses, state);
         if (newEra !== state.era) {
           state.era = newEra;
           addLog(state, `¡La aldea evolucionó a ${ERA_METADATA[newEra].label}!`, 'emerald');
@@ -8391,10 +8837,52 @@ export function applyQwenActions(
         if (msg) executed.push(msg);
         break;
       }
+      case 'PURGE_VILLAGERS_BY_AGE': {
+        const exclusive = action.exclusive !== false;
+        const victims = state.agents.filter((a) =>
+          exclusive ? a.ageYears > action.minAge : a.ageYears >= action.minAge
+        );
+        if (victims.length === 0) {
+          const cond = exclusive ? `mayores de ${action.minAge}` : `de ${action.minAge} o más`;
+          executed.push(`Sin aldeanos ${cond} años`);
+          addLog(state, `No había aldeanos ${cond} años para purgar.`, 'slate');
+          break;
+        }
+        for (const victim of victims) {
+          handleAgentDeath(state, victim, `purga por edad (${victim.ageYears} años)`);
+        }
+        const cond = exclusive ? `mayores de ${action.minAge}` : `de ${action.minAge} o más`;
+        executed.push(`${victims.length} aldeano(s) ${cond} años fallecidos`);
+        addLog(
+          state,
+          `Qwen 2.5 ejecutó purga de ${victims.length} aldeano(s) ${cond} años.`,
+          'rose'
+        );
+        pushSoundCue(state, 'sadness');
+        break;
+      }
+      case 'SET_NEXT_BABY_NAME': {
+        if (!Array.isArray(state.pendingBabyNames)) state.pendingBabyNames = [];
+        state.pendingBabyNames.push({
+          id: state.nextId++,
+          parentA: action.parentA,
+          parentB: action.parentB,
+          childName: action.childName,
+          createdDay: state.day,
+        });
+        const parentsLabel = action.parentB ? `${action.parentA} y ${action.parentB}` : action.parentA;
+        executed.push(`Próximo bebé de ${parentsLabel}: "${action.childName}"`);
+        addLog(
+          state,
+          `Se registró el nombre "${action.childName}" para el próximo hijo de ${parentsLabel}.`,
+          'violet'
+        );
+        break;
+      }
     }
   }
 
-  state.era = computeEra(state.knowledge, state.houses);
+  state.era = computeEra(state.knowledge, state.houses, state);
   recalculateEconomyReserve(state);
   return executed;
 }
@@ -8571,6 +9059,13 @@ export function scoreConstructionNeeds(state: SimulationState): ScoredConstructi
         reason: 'Consolidar gobernanza cívica en Ayuntamiento',
       });
     }
+    if (!hasBuilding('university') && state.era === 'civilization') {
+      specialScores.push({
+        type: 'university',
+        score: 112,
+        reason: 'Fundar Universidad Nivel 5 para máxima investigación',
+      });
+    }
     if (!hasBuilding('prison')) {
       specialScores.push({
         type: 'prison',
@@ -8618,7 +9113,7 @@ export function scoreConstructionNeeds(state: SimulationState): ScoredConstructi
     candidates.push({
       kind: 'upgrade_house',
       duration: 36,
-      score: overcrowded ? 88 : 68,
+      score: overcrowded ? 105 : state.era === 'civilization' ? 94 : state.era === 'iron' ? 88 : 78,
       reason: 'Mejorar viviendas existentes a nivel superior',
     });
   }
@@ -9034,7 +9529,7 @@ export function getBuildingOccupancySnapshot(state: SimulationState): {
         if (a.taskType === 'craft_tools' && (b.type === 'forge' || b.type === 'carpentry')) {
           return Math.hypot(a.x - b.x, a.y - (b.y + 10)) <= 28;
         }
-        if (a.taskType === 'research' && b.type === 'school') {
+        if (a.taskType === 'research' && (b.type === 'school' || b.type === 'university')) {
           return Math.hypot(a.x - b.x, a.y - b.y) <= 32;
         }
         return false;

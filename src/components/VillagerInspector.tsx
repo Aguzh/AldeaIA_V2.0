@@ -4,6 +4,7 @@ import type {
   Animal,
   BridgeStructure,
   FarmPlot,
+  GraveyardZone,
   House,
   HouseStorage,
   InterventionMode,
@@ -60,6 +61,8 @@ interface VillagerInspectorProps {
   inspectedAnimal: Animal | null;
   inspectedPlaza: PlazaStructure | null;
   inspectedBridge: BridgeStructure | null;
+  inspectedGraveyard?: GraveyardZone | null;
+  graveyardGhostActive?: boolean;
   inspectedAnimalOwnerName: string | null;
   inspectedAnimalRiderName: string | null;
   populationCount: number;
@@ -108,6 +111,7 @@ const SPECIAL_ROLE_INFO: Record<SpecialBuilding['type'], string> = {
   town_hall: 'Sede del Consejo y del Representante electo de la aldea. Requiere Alcalde.',
   police_station: 'Vigila el cumplimiento de las leyes y patrulla de noche. Requiere Comisario o Guardián.',
   prison: 'Mantiene detenidos por 2 días a quienes infringen las leyes. Requiere Comisario o Guardián.',
+  university: 'Institución suprema de Civilización: multiplica el Saber, acelera descubrimientos y forma Maestros.',
 };
 
 const STORAGE_LABELS: Record<keyof HouseStorage, string> = {
@@ -143,6 +147,8 @@ export function VillagerInspector({
   inspectedAnimal,
   inspectedPlaza,
   inspectedBridge,
+  inspectedGraveyard = null,
+  graveyardGhostActive = false,
   inspectedAnimalOwnerName,
   inspectedAnimalRiderName,
   populationCount,
@@ -715,6 +721,71 @@ export function VillagerInspector({
             >
               Demoler / Eliminar puente
             </button>
+          </>
+        )}
+      </section>
+    );
+  }
+
+  if (selectedEntity?.kind === 'graveyard' && inspectedGraveyard) {
+    const recentGraves = [...inspectedGraveyard.graves].reverse().slice(0, 12);
+    return (
+      <section
+        className="bg-[#111827] border border-slate-800 rounded-xl p-3.5 flex flex-col gap-3 shrink-0"
+        data-testid="inspector-panel"
+      >
+        <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-800">
+          <div>
+            <h2 className="text-[16px] leading-tight font-bold text-slate-50" data-testid="inspector-entity-name">
+              Cementerio Sagrado de la Aldea
+            </h2>
+            <div className="text-[13px] text-slate-300 mt-0.5">
+              Terreno protegido · {inspectedGraveyard.graves.length} sepultura(s)
+            </div>
+          </div>
+          {collapseBtn}
+        </div>
+        {!minimized && (
+          <>
+            <div
+              className={`rounded-lg border px-3 py-2 text-[13px] font-semibold ${
+                graveyardGhostActive
+                  ? 'bg-sky-950/50 border-sky-700/70 text-sky-200'
+                  : 'bg-[#0b1120] border-slate-800 text-slate-300'
+              }`}
+              data-testid="graveyard-ghost-status"
+            >
+              {graveyardGhostActive
+                ? 'Actividad espectral: un fantasma ronda las lápidas (noche/tormenta/presagio).'
+                : inspectedGraveyard.graves.length > 0
+                  ? 'Reposo tranquilo: los espíritus aparecen al caer la noche o durante tormentas.'
+                  : 'Sin difuntos todavía. Es suelo sagrado y no edificable.'}
+            </div>
+            <div className="bg-[#0b1120] border border-slate-800 rounded-lg p-3 flex flex-col gap-2 max-h-56 overflow-y-auto">
+              <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-400">
+                Registro memorial
+              </div>
+              {recentGraves.length === 0 ? (
+                <p className="text-[13px] text-slate-400">Ningún aldeano descansa aquí aún.</p>
+              ) : (
+                recentGraves.map((g) => (
+                  <div
+                    key={g.id}
+                    className="flex items-start justify-between gap-2 border-b border-slate-800/80 pb-1.5 last:border-b-0 last:pb-0 text-[13px]"
+                  >
+                    <div className="text-slate-100">
+                      <span className="font-semibold">
+                        {g.wasImportant ? '★ ' : ''}
+                        {g.name}
+                      </span>{' '}
+                      <span className="text-slate-400">({g.job}, {g.ageYears} años)</span>
+                      <div className="text-[12px] text-slate-400">{g.cause}</div>
+                    </div>
+                    <span className="text-[12px] font-mono text-slate-400 shrink-0">Día {g.dayOfDeath}</span>
+                  </div>
+                ))
+              )}
+            </div>
           </>
         )}
       </section>

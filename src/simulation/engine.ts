@@ -21,8 +21,10 @@ import {
   computeAgentHappiness,
   computeAgentImportance,
   computeEra,
+  computeExpectedLifespan,
   computeSeason,
   computeUnlockedSkills,
+  consumeConstructionResources,
   contractDiseaseForAgent,
   craftToolsForAgent,
   createAnimal,
@@ -38,6 +40,7 @@ import {
   deriveAgentEmotion,
   electRepresentative,
   enforceLawViolation,
+  ensureGraveyardZone,
   ensureQwenControlledRepresentative,
   ERA_METADATA,
   extinguishFire,
@@ -53,7 +56,9 @@ import {
   getEmotionWorkMultiplier,
   getInsideBuildingAgentIds,
   getOperationalDepots,
+  getRoadTileCost,
   grantBankLoan,
+  handleAgentDeath,
   interpretQwenDirective,
   isBridgePassable,
   isBuildingOperational,
@@ -61,6 +66,7 @@ import {
   isNearRoad,
   isNightMinute,
   isPointBlockedForAnimal,
+  isPointInGraveyard,
   isPointInRiverWater,
   mintBackedCoins,
   MOUNTAIN_MIN_X,
@@ -272,6 +278,7 @@ export function createAgent(
     moodModifier: 0,
     activeConstruction: null,
     birthDay: 1,
+    expectedLifespan: 74 + ((id * 13 + (sex === 'F' ? 3 : 0)) % 13),
     jobsHeld: [ageYears < 10 ? 'Aprendiz' : 'Recolector'],
     discoveriesAuthored: [],
     knownDiscoveries: [],
@@ -385,6 +392,14 @@ export function createInitialState(): SimulationState {
     bridge: null,
     farms: [],
     roads: [],
+    graveyard: {
+      x: 985,
+      y: 552,
+      width: 120,
+      height: 92,
+      graves: [],
+    },
+    pendingBabyNames: [],
     resources: [],
     animals: [],
     rainDrops: [],
@@ -677,33 +692,93 @@ function findMissingMaterialNodeType(
   return null;
 }
 
-function tryOrganicRoadConstruction(state: SimulationState, agent: Agent): boolean {
-  if (state.knowledge < 14 || agent.isChild || agent.job !== 'Constructor') return false;
-  if (state.roads.length >= 160) return false;
+function tryAutonomousRoadUpgrade(state: SimulationState, agent: Agent): boolean {
+  if (agent.isChild || agent.job !== 'Constructor' || state.roads.length === 0) return false;
+  const targetType: 'stone' | 'reinforced' | null =
+    state.era === 'civilization' || state.era === 'iron'
+      ? 'reinforced'
+      : state.era === 'wood'
+        ? 'stone'
+        : null;
+  if (!targetType) return false;
 
-  const route = findNextUsefulRoadSegment(state);
-  if (!route || route.length < 2) return false;
+  const candidates = state.roads.filter(
+    (r) =>
+      (targetType === 'reinforced' && r.roadType !== 'reinforced') ||
+      (targetType === 'stone' && r.roadType === 'dirt') ||
+      ((state.era === 'iron' || state.era === 'civilization') && !r.hasLamp)
+  );
+  if (candidates.length === 0) return false;
 
-  const roadType = state.selectedRoadType ?? 'dirt';
-  const withLamp = state.selectedRoadLamp ?? false;
-  let placed = 0;
-  // Traza hasta 4 tramos consecutivos de la ruta puerta-a-puerta para no dejar bloques aislados
-  for (const pt of route) {
-    const tile = addRoadTile(state, pt.x, pt.y, roadType, withLamp, agent);
-    if (tile) {
-      placed++;
-      if (placed >= 4) break;
+  let upgraded = 0;
+  for (const tile of candidates.slice(0, 2)) {
+    const nextType: 'stone' | 'reinforced' =
+      tile.roadType === 'dirt' ? 'stone' : targetType;
+    const addLamp = !tile.hasLamp && (state.era === 'iron' || state.era === 'civilization') && upgraded === 0;
+    const cost = getRoadTileCost(nextType, addLamp);
+    if (consumeConstructionResources(state, agent, cost, true, `Mejora camino ${nextType}`, 'mejora')) {
+      tile.roadType = nextType;
+      if (addLamp) {
+        tile.hasLamp = true;
+        tile.lit = true;
+      }
+      tile.durability = 100;
+      upgraded++;
     }
   }
-  if (placed === 0) return false;
-  agent.constructionKnowledge = clamp(agent.constructionKnowledge + 1, 0, 100);
-  return true;
+  if (upgraded > 0) {
+    agent.constructionKnowledge = clamp(agent.constructionKnowledge + 1, 0, 100);
+    return true;
+  }
+  return false;
+}
+
+function tryOrganicRoadConstruction(state: SimulationState, agent: Agent): boolean {
+  if (state.knowledge < 14 || agent.isChild || agent.job !== 'Constructor') return false;
+  if (state.roads.length < 160) {
+    const route = findNextUsefulRoadSegment(state);
+    if (route && route.length >= 2) {
+      const roadType =
+        state.era === 'civilization' || state.era === 'iron'
+          ? 'reinforced'
+          : state.era === 'wood'
+            ? 'stone'
+            : state.selectedRoadType ?? 'dirt';
+      const withLamp =
+        state.selectedRoadLamp || ((state.era === 'iron' || state.era === 'civilization') && state.roads.length % 4 === 0);
+      let placed = 0;
+      for (const pt of route) {
+        const tile = addRoadTile(state, pt.x, pt.y, roadType, withLamp, agent);
+        if (tile) {
+          placed++;
+          if (placed >= 4) break;
+        }
+      }
+      if (placed > 0) {
+        agent.constructionKnowledge = clamp(agent.constructionKnowledge + 1, 0, 100);
+        return true;
+      }
+    }
+  }
+  return tryAutonomousRoadUpgrade(state, agent);
 }
 
 function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): void {
   if (agent.jailedDays > 0) {
     setAgentTask(agent, 'idle', 36);
     agent.activity = 'Cumpliendo sanción en Cárcel';
+    return;
+  }
+
+  const totalMin = state.day * 1440 + state.minute;
+  if (
+    (agent.aiDirectiveUntilMinute ?? 0) > totalMin &&
+    agent.hunger < 90 &&
+    state.fires.length === 0 &&
+    agent.taskType !== 'idle' &&
+    agent.taskType !== 'sleep'
+  ) {
+    agent.taskTimer = 24;
     return;
   }
 
@@ -870,10 +945,13 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     return;
   }
 
-  // 7. Administrar el edificio propio/asignado
-  if (agent.assignedBuildingId !== null && Math.random() < 0.55) {
-    setAgentTask(agent, 'manage_building', 32, agent.assignedBuildingId);
-    return;
+  // 7. Administrar el edificio propio/asignado SOLO si está operativo
+  if (agent.assignedBuildingId !== null) {
+    const assignedB = state.specialBuildings.find((b) => b.id === agent.assignedBuildingId);
+    if (assignedB && assignedB.isOperational && Math.random() < 0.55) {
+      setAgentTask(agent, 'manage_building', 32, agent.assignedBuildingId);
+      return;
+    }
   }
 
   // 8. Caravana a caballo si hay caballo libre y materias para mover
@@ -1669,6 +1747,8 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
   const depot = state.specialBuildings.find((b) => b.type === 'general_depot' && b.isOperational) ?? null;
   const bankBuilding = state.specialBuildings.find((b) => b.type === 'bank' && b.isOperational);
   const schoolBuilding = state.specialBuildings.find((b) => b.type === 'school' && b.isOperational);
+  const universityBuilding = state.specialBuildings.find((b) => b.type === 'university' && b.isOperational);
+  const hasUniversity = Boolean(universityBuilding);
   const hasSheepWool = state.animals.some((a) => a.type === 'sheep');
 
   const deadIds: number[] = [];
@@ -1742,10 +1822,6 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
 
     if (agent.health <= 0) {
       deadIds.push(agent.id);
-      if (agent.activeConstruction) {
-        cancelActiveConstruction(state, agent, 'fallecimiento', true);
-      }
-      transferInheritance(state, agent);
       addLog(state, `${agent.name} (${agent.ageYears} años) no resistió y falleció.`, 'rose');
       pushSoundCue(state, 'sadness');
       continue;
@@ -1760,7 +1836,14 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
     const learnMult = clamp(state.divineMultipliers?.learning ?? 1, 0.25, 25);
     const workMult = getEmotionWorkMultiplier(agent.emotion) * getTraitWorkMultiplier(agent);
     agent.taskTimer -= dt * workMult;
-    if (isNight && agent.taskType !== 'sleep' && agent.taskType !== 'eat' && canAgentRest(agent)) {
+    const aiDirectedNow = (agent.aiDirectiveUntilMinute ?? 0) > totalElapsedGameMinutes;
+    if (
+      isNight &&
+      agent.taskType !== 'sleep' &&
+      agent.taskType !== 'eat' &&
+      canAgentRest(agent) &&
+      (!aiDirectedNow || agent.energy < 25)
+    ) {
       agent.taskTimer = 0;
     }
     if (agent.taskTimer <= 0) {
@@ -1779,7 +1862,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       toolBoost;
 
     // Caminos creados orgánicamente SOLO si los aldeanos lo ven necesario
-    if (Math.random() < 0.008 * state.speed && agent.taskType !== 'idle' && agent.taskType !== 'sleep') {
+    if (Math.random() < 0.012 * state.speed && agent.taskType !== 'idle' && agent.taskType !== 'sleep') {
       tryOrganicRoadConstruction(state, agent);
     }
 
@@ -1800,7 +1883,11 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           }
           const regen = 0.24 + house.level * 0.05 + (house.size === 'large' ? 0.06 : 0);
           agent.energy = clamp(agent.energy + regen * dt, 0, 100);
-          agent.health = clamp(agent.health + (isNight ? 0.08 : 0.04) * dt, 0, 100);
+          const elderCap =
+            agent.ageYears >= 92 ? 48 : agent.ageYears >= 85 ? 72 : 100;
+          if (agent.health < elderCap) {
+            agent.health = clamp(agent.health + (isNight ? 0.08 : 0.04) * dt, 0, elderCap);
+          }
           depositResourcesToHouse(agent, house, 'surplus', depot);
           if (
             agent.isSick &&
@@ -1971,9 +2058,10 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           } else {
             const reward = Math.max(0, Math.round(4 * competitionFactor));
             agent.coins += mintBackedCoins(state, reward);
-            state.knowledge += (b.type === 'school' ? 2 : 1) * eff;
-            if (b.type === 'school') {
-              agent.education = clamp(agent.education + 2 * eff, 0, 100);
+            const kBase = b.type === 'university' ? 3.5 : b.type === 'school' ? 2 : 1;
+            state.knowledge += kBase * eff;
+            if (b.type === 'school' || b.type === 'university') {
+              agent.education = clamp(agent.education + (b.type === 'university' ? 3 : 2) * eff, 0, 100);
               syncAgentSkills(agent);
             }
             if (b.type === 'general_depot') {
@@ -2261,23 +2349,24 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       }
       case 'research': {
         const mentor = agent.mentorId !== null ? state.agents.find((m) => m.id === agent.mentorId) : null;
-        const school = schoolBuilding;
-        const tx = mentor ? mentor.x : school ? school.x : state.plaza ? state.plaza.x : agent.x;
-        const ty = mentor ? mentor.y : school ? school.y : state.plaza ? state.plaza.y : agent.y;
+        const studyHall = universityBuilding ?? schoolBuilding;
+        const tx = mentor ? mentor.x : studyHall ? studyHall.x : state.plaza ? state.plaza.x : agent.x;
+        const ty = mentor ? mentor.y : studyHall ? studyHall.y : state.plaza ? state.plaza.y : agent.y;
         const dist = moveTowards(agent, tx, ty, moveSpeed * 0.85, dt, currentBridgeX);
         if (dist <= 75) {
           const mentorBoost = mentor ? 1.5 : 1;
-          const schoolEff = school ? school.efficiencyMultiplier ?? 1 : 1;
+          const hallEff = studyHall ? studyHall.efficiencyMultiplier ?? 1 : 1;
+          const uniMult = hasUniversity ? 1.85 : 1;
           const traitLearn = getTraitLearningMultiplier(agent);
-          const kGain = (hasSchool ? 0.24 * schoolEff : 0.14) * dt * mentorBoost * learnMult * traitLearn;
+          const kGain = (hasSchool || hasUniversity ? 0.24 * hallEff : 0.14) * dt * mentorBoost * learnMult * traitLearn * uniMult;
           state.knowledge += kGain;
           trackNaturalProgress(state, 'knowledgeGained', kGain);
-          agent.education = clamp(agent.education + (hasSchool ? 0.30 * schoolEff : 0.20) * dt * mentorBoost * learnMult * traitLearn, 0, 100);
-          agent.constructionKnowledge = clamp(agent.constructionKnowledge + (hasSchool ? 0.15 * schoolEff : 0.08) * dt * mentorBoost * learnMult, 0, 100);
+          agent.education = clamp(agent.education + (hasSchool || hasUniversity ? 0.30 * hallEff : 0.20) * dt * mentorBoost * learnMult * traitLearn * uniMult, 0, 100);
+          agent.constructionKnowledge = clamp(agent.constructionKnowledge + (hasSchool || hasUniversity ? 0.15 * hallEff : 0.08) * dt * mentorBoost * learnMult, 0, 100);
           if (mentor && mentor.job === 'Carpintero') {
             agent.carpentryKnowledge = clamp(agent.carpentryKnowledge + 0.16 * dt * learnMult, 0, 100);
           }
-          advanceJobMastery(agent, agent.job, 0.06 * dt * learnMult);
+          advanceJobMastery(agent, agent.job, 0.06 * dt * learnMult * uniMult);
           syncAgentSkills(agent);
         }
         break;
@@ -2316,8 +2405,12 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
                   : agent.job === 'Carpintero' && carpentry
                     ? carpentry
                     : market ?? bankBuilding ?? bakery ?? carpentry ?? forge ?? apothecary);
-        const tx = preferredShop ? preferredShop.x : state.plaza ? state.plaza.x : agent.x;
-        const ty = preferredShop ? preferredShop.y : state.plaza ? state.plaza.y : agent.y;
+        if (!preferredShop && !state.plaza) {
+          agent.taskTimer = 0;
+          break;
+        }
+        const tx = preferredShop ? preferredShop.x : state.plaza!.x;
+        const ty = preferredShop ? preferredShop.y : state.plaza!.y;
         const dist = moveTowards(agent, tx, ty, moveSpeed * 0.9, dt, currentBridgeX);
         if (dist <= 32 && agent.taskTimer <= 6) {
           const eff = preferredShop ? preferredShop.efficiencyMultiplier ?? 1 : 1;
@@ -2495,13 +2588,27 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           break;
         }
         const stayNorthS = agent.y < RIVER_TOP_Y && currentBridgeX === null;
-        const anchorXS = state.plaza && !stayNorthS ? state.plaza.x : WORLD_CENTER_X;
-        const anchorYS = stayNorthS ? NORTH_CENTER_Y : state.plaza ? state.plaza.y : SOUTH_CENTER_Y;
-        const angleS = (agent.id * 1.7 + state.minute * 0.01) % (Math.PI * 2);
-        const txS = clamp(anchorXS + Math.cos(angleS) * 180, 48, CANVAS_WIDTH - 48);
+        const homeAnchorS = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
+        const anchorXS = stayNorthS
+          ? WORLD_CENTER_X
+          : homeAnchorS && agent.id % 2 === 0
+            ? homeAnchorS.x
+            : state.plaza
+              ? state.plaza.x
+              : WORLD_CENTER_X;
+        const anchorYS = stayNorthS
+          ? NORTH_CENTER_Y
+          : homeAnchorS && agent.id % 2 === 0
+            ? homeAnchorS.y + 18
+            : state.plaza
+              ? state.plaza.y
+              : SOUTH_CENTER_Y;
+        const angleS = (agent.id * 2.39996 + state.minute * 0.008) % (Math.PI * 2);
+        const radiusS = 80 + (agent.id % 5) * 32;
+        const txS = clamp(anchorXS + Math.cos(angleS) * radiusS, FOREST_MAX_X + 20, MOUNTAIN_MIN_X - 20);
         const tyS = stayNorthS
-          ? clamp(anchorYS + Math.sin(angleS) * 90, NORTH_LAND_MIN_Y + 18, NORTH_LAND_MAX_Y - 18)
-          : clamp(anchorYS + Math.sin(angleS) * 130, SAFE_LAND_MIN_Y + 18, CANVAS_HEIGHT - 48);
+          ? clamp(anchorYS + Math.sin(angleS) * 75, NORTH_LAND_MIN_Y + 18, NORTH_LAND_MAX_Y - 18)
+          : clamp(anchorYS + Math.sin(angleS) * (radiusS * 0.65), SAFE_LAND_MIN_Y + 18, CANVAS_HEIGHT - 44);
         moveTowards(agent, txS, tyS, moveSpeed * 0.55, dt, currentBridgeX);
         break;
       }
@@ -2516,20 +2623,34 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           break;
         }
         const stayNorth = agent.y < RIVER_TOP_Y && currentBridgeX === null;
-        const anchorX = state.plaza && !stayNorth ? state.plaza.x : WORLD_CENTER_X;
-        const anchorY = stayNorth ? NORTH_CENTER_Y : state.plaza ? state.plaza.y : SOUTH_CENTER_Y;
-        const angle = (agent.id * 1.7 + state.minute * 0.01) % (Math.PI * 2);
-        const tx = clamp(anchorX + Math.cos(angle) * 180, 48, CANVAS_WIDTH - 48);
+        const homeAnchor = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
+        const anchorX = stayNorth
+          ? WORLD_CENTER_X
+          : homeAnchor && agent.id % 2 === 0
+            ? homeAnchor.x
+            : state.plaza
+              ? state.plaza.x
+              : WORLD_CENTER_X;
+        const anchorY = stayNorth
+          ? NORTH_CENTER_Y
+          : homeAnchor && agent.id % 2 === 0
+            ? homeAnchor.y + 18
+            : state.plaza
+              ? state.plaza.y
+              : SOUTH_CENTER_Y;
+        const angle = (agent.id * 2.39996 + state.minute * 0.008) % (Math.PI * 2);
+        const radius = 85 + (agent.id % 5) * 34;
+        const tx = clamp(anchorX + Math.cos(angle) * radius, FOREST_MAX_X + 20, MOUNTAIN_MIN_X - 20);
         const ty = stayNorth
-          ? clamp(anchorY + Math.sin(angle) * 90, NORTH_LAND_MIN_Y + 18, NORTH_LAND_MAX_Y - 18)
-          : clamp(anchorY + Math.sin(angle) * 130, SAFE_LAND_MIN_Y + 18, CANVAS_HEIGHT - 48);
+          ? clamp(anchorY + Math.sin(angle) * 75, NORTH_LAND_MIN_Y + 18, NORTH_LAND_MAX_Y - 18)
+          : clamp(anchorY + Math.sin(angle) * (radius * 0.65), SAFE_LAND_MIN_Y + 18, CANVAS_HEIGHT - 44);
         moveTowards(agent, tx, ty, moveSpeed * 0.55, dt, currentBridgeX);
         break;
       }
     }
 
-    if (hasSchool && !agent.isChild && Math.random() < 0.015 * state.speed) {
-      agent.education = clamp(agent.education + 0.35, 0, 100);
+    if ((hasSchool || hasUniversity) && !agent.isChild && Math.random() < 0.015 * state.speed) {
+      agent.education = clamp(agent.education + (hasUniversity ? 0.55 : 0.35), 0, 100);
       syncAgentSkills(agent);
     }
 
@@ -2538,6 +2659,11 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       agent.y = agent.y < (RIVER_TOP_Y + RIVER_BOTTOM_Y) / 2 ? RIVER_TOP_Y - 8 : RIVER_BOTTOM_Y + 8;
     } else {
       agent.y = clamp(agent.y, NORTH_LAND_MIN_Y, CANVAS_HEIGHT - 24);
+    }
+    if (isPointInGraveyard(state, agent.x, agent.y, 2)) {
+      const gy = ensureGraveyardZone(state);
+      if (agent.x < gy.x + gy.width * 0.5) agent.x = gy.x - 6;
+      else agent.y = Math.min(CANVAS_HEIGHT - 24, gy.y + gy.height + 6);
     }
 
     const hasNearbyPet = state.animals.some(
@@ -2573,17 +2699,10 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
     state.agents = state.agents.filter((a) => !deadSet.has(a.id));
     for (const d of deadAgents) {
       const cause = d.illness ? `por ${d.illness.name}` : `a los ${d.ageYears} años`;
+      handleAgentDeath(state, d, cause, { skipRemoveFromAgents: true, skipPostSync: true });
       emitSimEvent(state, 'death', `${d.name} falleció ${cause}`, d.id);
       onAgentDeathExpansionHook(state, d, cause);
     }
-    for (const a of state.agents) {
-      if (a.partnerId !== null && deadSet.has(a.partnerId)) a.partnerId = null;
-    }
-    for (const an of state.animals) {
-      if (an.riderId !== null && deadSet.has(an.riderId)) an.riderId = null;
-    }
-    if (state.selectedAgentId !== null && deadSet.has(state.selectedAgentId)) state.selectedAgentId = null;
-    if (state.highlightFamilyAgentId !== null && deadSet.has(state.highlightFamilyAgentId)) state.highlightFamilyAgentId = null;
     syncSpecialBuildingStaff(state);
     recalculateEconomyReserve(state);
     ensureQwenControlledRepresentative(state);
@@ -2603,8 +2722,15 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       if (Math.abs(b.x - a.x) >= 28 || Math.abs(b.y - a.y) >= 28) continue;
       const d = Math.hypot(b.x - a.x, b.y - a.y);
       if (d < 28 && Math.random() < talkChance) {
-        a.talkingTimer = 14;
-        b.talkingTimer = 14;
+        const activeTalkersNear = state.agents.reduce(
+          (acc, other) =>
+            other.talkingTimer > 0 && Math.hypot(other.x - a.x, other.y - a.y) < 38 ? acc + 1 : acc,
+          0
+        );
+        if (activeTalkersNear < 2) {
+          a.talkingTimer = 14;
+          b.talkingTimer = 14;
+        }
         const dialogue = generateEmergentDialogue(a, b, state);
         a.lastDialogue = dialogue;
         b.lastDialogue = dialogue;
@@ -2689,7 +2815,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
     }
   }
 
-  const nextEra = computeEra(state.knowledge, state.houses);
+  const nextEra = computeEra(state.knowledge, state.houses, state);
   if (nextEra !== state.era) {
     state.era = nextEra;
     addLog(state, `¡Hito histórico! La aldea evolucionó a ${ERA_METADATA[nextEra].label}.`, 'emerald');
@@ -2832,13 +2958,15 @@ Responde EXCLUSIVAMENTE un JSON válido con:
     { "type": "BUILD_HOUSES", "count": 2, "zone": "south|north" },
     { "type": "BUILD_PLAZA" },
     { "type": "BUILD_BRIDGE" },
-    { "type": "BUILD_SPECIAL", "buildingType": "dock|bank|market|bakery|carpentry|forge|apothecary|infirmary|school|general_depot|town_hall|police_station|prison" },
+    { "type": "BUILD_SPECIAL", "buildingType": "dock|bank|market|bakery|carpentry|forge|apothecary|infirmary|school|university|general_depot|town_hall|police_station|prison" },
     { "type": "TOGGLE_LAW", "lawId": "ban_trade_wood|ban_fishing|ban_trade_bread|ban_mine_gold|winter_rationing|night_watch|mining_priority", "active": true },
     { "type": "BOOST_EVOLUTION", "knowledgeGain": 45 },
     { "type": "HEAL_VILLAGERS" },
     { "type": "DECLARE_FESTIVAL", "traditionName": "opcional" },
     { "type": "DIPLOMATIC_TRADE", "communityId": "valle_roble|puerto_bruma|risco_hierro|vega_clara", "kind": "import|export|knowledge", "good": "food|wood|stone|iron|tools|medicine", "amount": 4 },
     { "type": "MITIGATE_CRISIS" },
+    { "type": "PURGE_VILLAGERS_BY_AGE", "minAge": 100, "exclusive": true },
+    { "type": "SET_NEXT_BABY_NAME", "parentA": "Mateo", "parentB": "Vera", "childName": "Tatatata" },
     { "type": "REPORT_DATA", "answer": "si solo es pregunta/consulta sin modificar nada" }
   ]
 }

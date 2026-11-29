@@ -379,3 +379,29 @@ test('villager variety selectors assign deterministic skin-tone-matched visuals 
   assert.ok(elderSignatures.size >= 6, `Expected >= 6 distinct elder visuals, got ${elderSignatures.size}`);
   assert.ok(childSignatures.size >= 6, `Expected >= 6 distinct child visuals, got ${childSignatures.size}`);
 });
+
+test('renderWorldScene renders Level 5 University, graveyard burials, and night/storm ghost with crisp integer coords', async () => {
+  const { createSpecialBuilding, ensureGraveyardZone, handleAgentDeath } = await import('../simulation/rules');
+  const { shouldShowGraveyardGhost } = await import('./graveyard');
+
+  const state = createInitialState();
+  state.era = 'civilization';
+  state.knowledge = 500;
+  state.minute = 1320; // Noche
+  const uni = createSpecialBuilding(state, 'university', state.agents[0].name, 620, 620)!;
+  assert.ok(uni);
+
+  const gy = ensureGraveyardZone(state);
+  handleAgentDeath(state, state.agents[0], 'Vejez natural');
+  assert.ok(gy.graves.length >= 1);
+  assert.equal(shouldShowGraveyardGhost(state, true), true);
+
+  const { ctx, ops } = createMockCanvasContext();
+  renderWorldScene(ctx, state);
+  assert.ok(ops.length > 100);
+  const nonIntegerRects = ops
+    .filter((o) => o.op === 'fillRect' || o.op === 'strokeRect')
+    .filter((o) => o.args.some((v) => !Number.isInteger(v)));
+  assert.equal(nonIntegerRects.length, 0);
+});
+

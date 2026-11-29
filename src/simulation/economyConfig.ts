@@ -133,6 +133,18 @@ export interface SpecialBuildingEconomySpec {
 }
 
 export const SPECIAL_BUILDING_COSTS: Record<SpecialBuildingType, SpecialBuildingEconomySpec> = {
+  university: {
+    unique: true,
+    maxCount: 1,
+    level1Build: { stone: 22, oakWood: 14, iron: 12, copper: 6, silver: 2 },
+    level2Upgrade: { stone: 14, oakWood: 10, iron: 10, silver: 3, gold: 1 },
+    level3Upgrade: { stone: 18, oakWood: 12, iron: 14, gold: 2, silver: 4 },
+    maintenance: {
+      1: { stone: 4, oakWood: 3, iron: 2 },
+      2: { stone: 5, oakWood: 4, iron: 3, silver: 1 },
+      3: { stone: 6, oakWood: 5, iron: 4, gold: 1 },
+    },
+  },
   market: {
     unique: false,
     maxCount: 3,

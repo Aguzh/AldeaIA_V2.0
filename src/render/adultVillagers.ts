@@ -39,67 +39,67 @@ interface VillagerSpriteSet {
 
 const ADULT_SPRITES = {
   farmer: {
-    front: { sx: 37, sy: 17, sw: 61, sh: 105 },
-    back: { sx: 157, sy: 17, sw: 60, sh: 105 },
-    side: { sx: 161, sy: 128, sw: 53, sh: 110 },
+    front: { sx: 35, sy: 15, sw: 65, sh: 122 },
+    back: { sx: 155, sy: 15, sw: 64, sh: 118 },
+    side: { sx: 159, sy: 151, sw: 57, sh: 89 },
     skinBand: 'light' as SkinToneBand,
   },
   lumberjack: {
-    front: { sx: 295, sy: 17, sw: 91, sh: 105 },
-    back: { sx: 298, sy: 128, sw: 61, sh: 110 },
-    side: { sx: 420, sy: 128, sw: 68, sh: 110 },
+    front: { sx: 293, sy: 16, sw: 95, sh: 121 },
+    back: { sx: 296, sy: 152, sw: 65, sh: 88 },
+    side: { sx: 418, sy: 152, sw: 72, sh: 88 },
     skinBand: 'light' as SkinToneBand,
   },
   blacksmith: {
-    front: { sx: 524, sy: 20, sw: 92, sh: 102 },
-    back: { sx: 539, sy: 128, sw: 72, sh: 105 },
-    side: { sx: 650, sy: 21, sw: 88, sh: 101 },
+    front: { sx: 522, sy: 19, sw: 96, sh: 118 },
+    back: { sx: 537, sy: 158, sw: 76, sh: 77 },
+    side: { sx: 648, sy: 19, sw: 92, sh: 118 },
     sideFacesLeft: true,
     skinBand: 'medium' as SkinToneBand,
   },
   merchant: {
-    front: { sx: 808, sy: 22, sw: 65, sh: 100 },
-    back: { sx: 930, sy: 20, sw: 61, sh: 102 },
-    side: { sx: 933, sy: 128, sw: 65, sh: 110 },
+    front: { sx: 806, sy: 21, sw: 69, sh: 117 },
+    back: { sx: 928, sy: 18, sw: 65, sh: 111 },
+    side: { sx: 931, sy: 152, sw: 68, sh: 88 },
     skinBand: 'light' as SkinToneBand,
   },
   fisher: {
-    front: { sx: 43, sy: 282, sw: 74, sh: 97 },
-    back: { sx: 44, sy: 385, sw: 55, sh: 110 },
-    side: { sx: 146, sy: 275, sw: 69, sh: 104 },
+    front: { sx: 41, sy: 280, sw: 78, sh: 113 },
+    back: { sx: 42, sy: 413, sw: 59, sh: 83 },
+    side: { sx: 144, sy: 274, sw: 73, sh: 111 },
     sideFacesLeft: true,
     skinBand: 'light' as SkinToneBand,
   },
   apothecary: {
-    front: { sx: 306, sy: 280, sw: 76, sh: 99 },
-    back: { sx: 419, sy: 385, sw: 67, sh: 107 },
-    side: { sx: 295, sy: 385, sw: 68, sh: 107 },
+    front: { sx: 304, sy: 278, sw: 80, sh: 114 },
+    back: { sx: 417, sy: 410, sw: 70, sh: 83 },
+    side: { sx: 293, sy: 410, sw: 71, sh: 83 },
     skinBand: 'light' as SkinToneBand,
   },
   baker: {
-    front: { sx: 552, sy: 276, sw: 73, sh: 103 },
-    back: { sx: 543, sy: 385, sw: 67, sh: 107 },
-    side: { sx: 662, sy: 276, sw: 66, sh: 103 },
+    front: { sx: 550, sy: 274, sw: 77, sh: 122 },
+    back: { sx: 541, sy: 411, sw: 71, sh: 83 },
+    side: { sx: 660, sy: 274, sw: 70, sh: 122 },
     sideFacesLeft: true,
     skinBand: 'light' as SkinToneBand,
   },
   gathererF: {
-    front: { sx: 812, sy: 279, sw: 70, sh: 100 },
-    back: { sx: 918, sy: 278, sw: 68, sh: 101 },
-    side: { sx: 932, sy: 385, sw: 65, sh: 107 },
+    front: { sx: 810, sy: 278, sw: 74, sh: 116 },
+    back: { sx: 916, sy: 276, sw: 72, sh: 114 },
+    side: { sx: 930, sy: 412, sw: 69, sh: 81 },
     skinBand: 'light' as SkinToneBand,
   },
   elderM: {
-    front: { sx: 42, sy: 556, sw: 60, sh: 79 },
-    back: { sx: 804, sy: 548, sw: 64, sh: 87 },
-    side: { sx: 164, sy: 550, sw: 51, sh: 85 },
+    front: { sx: 40, sy: 555, sw: 64, sh: 115 },
+    back: { sx: 802, sy: 546, sw: 68, sh: 116 },
+    side: { sx: 162, sy: 549, sw: 55, sh: 115 },
     sideFacesLeft: true,
     skinBand: 'light' as SkinToneBand,
   },
   elderF: {
-    front: { sx: 42, sy: 802, sw: 61, sh: 96 },
-    back: { sx: 808, sy: 802, sw: 52, sh: 96 },
-    side: { sx: 426, sy: 802, sw: 52, sh: 96 },
+    front: { sx: 40, sy: 800, sw: 65, sh: 120 },
+    back: { sx: 806, sy: 800, sw: 56, sh: 106 },
+    side: { sx: 424, sy: 800, sw: 56, sh: 108 },
     sideFacesLeft: true,
     skinBand: 'light' as SkinToneBand,
   },
@@ -232,7 +232,7 @@ const WOMEN_VARIETY_SETS: readonly VillagerSpriteSet[] = [
   {
     skinBand: 'light',
     front: { sx: 28, sy: 483, sw: 70, sh: 125 },
-    back: { sx: 269, sy: 482, sw: 69, sh: 138 },
+    back: { sx: 268, sy: 481, sw: 70, sh: 125 },
   },
   {
     skinBand: 'light',
@@ -253,13 +253,13 @@ const WOMEN_VARIETY_SETS: readonly VillagerSpriteSet[] = [
   },
   {
     skinBand: 'medium',
-    front: { sx: 423, sy: 476, sw: 68, sh: 144 },
+    front: { sx: 422, sy: 475, sw: 67, sh: 127 },
   },
   {
     skinBand: 'medium',
-    front: { sx: 927, sy: 623, sw: 69, sh: 120 },
-    back: { sx: 1312, sy: 623, sw: 68, sh: 117 },
-    side: { sx: 1195, sy: 623, sw: 60, sh: 117 },
+    front: { sx: 926, sy: 613, sw: 71, sh: 131 },
+    back: { sx: 1311, sy: 610, sw: 70, sh: 131 },
+    side: { sx: 1194, sy: 613, sw: 62, sh: 128 },
   },
   // Dark skin
   {
@@ -276,12 +276,12 @@ const WOMEN_VARIETY_SETS: readonly VillagerSpriteSet[] = [
     skinBand: 'dark',
     front: { sx: 928, sy: 333, sw: 73, sh: 131 },
     back: { sx: 1067, sy: 335, sw: 69, sh: 129 },
-    side: { sx: 1064, sy: 477, sw: 60, sh: 143 },
+    side: { sx: 1063, sy: 476, sw: 62, sh: 129 },
   },
   {
     skinBand: 'dark',
-    front: { sx: 433, sy: 623, sw: 62, sh: 125 },
-    back: { sx: 753, sy: 623, sw: 67, sh: 124 },
+    front: { sx: 432, sy: 607, sw: 67, sh: 139 },
+    back: { sx: 752, sy: 607, sw: 69, sh: 139 },
   },
 ];
 
@@ -583,26 +583,10 @@ function getAgentFacing(agent: Agent): { moving: boolean; dx: number; dy: number
   return { moving: prev.moving, dx: prev.dx, dy: prev.dy };
 }
 
-const VARIETY_SHEET_EXTRA_BG: Record<
-  'menVariety' | 'womenVariety' | 'eldersVariety',
-  readonly [number, number, number][]
-> = {
-  menVariety: [
-    [161, 177, 184],
-    [148, 163, 173],
-    [176, 189, 197],
-  ],
-  womenVariety: [
-    [148, 161, 170],
-    [138, 151, 159],
-    [164, 176, 184],
-  ],
-  eldersVariety: [
-    [143, 159, 167],
-    [155, 171, 179],
-    [170, 184, 192],
-  ],
-};
+function getAgentFacingCheckAnchor() {
+  return null;
+}
+void getAgentFacingCheckAnchor;
 
 /**
  * Renderizado pixel-art 16-bit para aldeanos adultos y ancianos usando villagers-adults.png,
@@ -645,8 +629,8 @@ export function drawAdultVillager(
     flipX = moving && motion.dx < -0.15;
     sprite = getCutoutSprite('villagersVariety', activeRect.sx, activeRect.sy, activeRect.sw, activeRect.sh, {
       mode: 'flood',
-      tolerance: 38,
-      extraBgColors: [[141, 153, 163], [120, 134, 147]],
+      tolerance: 22,
+      autoCornerBg: true,
     });
   } else if (visual.kind === 'directionalVariety') {
     const s = visual.set;
@@ -661,8 +645,8 @@ export function drawAdultVillager(
     }
     sprite = getCutoutSprite(visual.sheet, activeRect.sx, activeRect.sy, activeRect.sw, activeRect.sh, {
       mode: 'flood',
-      tolerance: 40,
-      extraBgColors: [...VARIETY_SHEET_EXTRA_BG[visual.sheet]],
+      tolerance: 22,
+      autoCornerBg: true,
     });
   } else {
     activeRect =
@@ -674,7 +658,8 @@ export function drawAdultVillager(
     flipX = isSide ? (visual.set.sideFacesLeft ? motion.dx > 0 : motion.dx < 0) : false;
     sprite = getCutoutSprite(visual.sheet, activeRect.sx, activeRect.sy, activeRect.sw, activeRect.sh, {
       mode: 'flood',
-      tolerance: 34,
+      tolerance: 26,
+      autoCornerBg: true,
     });
   }
 
