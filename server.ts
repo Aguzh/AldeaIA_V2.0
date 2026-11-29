@@ -667,6 +667,12 @@ async function startServer() {
   });
 }
 
-if (process.env.ALDEA_NO_LISTEN !== '1') {
+const isDirectEntry =
+  typeof process !== 'undefined' &&
+  Array.isArray(process.argv) &&
+  typeof process.argv[1] === 'string' &&
+  path.basename(process.argv[1]).startsWith('server.');
+
+if (isDirectEntry && process.env.ALDEA_NO_LISTEN !== '1') {
   startServer();
 }

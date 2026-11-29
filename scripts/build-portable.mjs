@@ -11,6 +11,10 @@ export const PORTABLE_SPRITE_FILES = {
   adults: 'villagers-adults.png',
   children: 'villagers-children.png',
   villagersVariety: 'villagers-variety.jpg',
+  menVariety: 'villagers-men-variety.jpg',
+  womenVariety: 'villagers-women-variety.jpg',
+  eldersVariety: 'villagers-elders-variety.jpg',
+  childrenVariety: 'villagers-children-variety.jpg',
   catsBears: 'wildlife-cats-bears.jpg',
   dogFish: 'dog-and-fish.jpg',
 };

@@ -5,12 +5,36 @@ import {
 import type { Agent, BuildingOccupantBadge, SimulationState } from '../types/simulation';
 import { drawSpriteFrame, getCutoutSprite, type SpriteRect } from './spriteLoader';
 
+export type SkinToneBand = 'light' | 'medium' | 'dark';
+
+export function classifySkinToneBand(hex: string): SkinToneBand {
+  const clean = hex.trim().replace('#', '');
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (luma >= 190) return 'light';
+      if (luma >= 125) return 'medium';
+      return 'dark';
+    }
+  }
+  return 'medium';
+}
+
+function getAgentAppearanceSeed(agent: Agent): number {
+  const nameChar = agent.name.length > 0 ? agent.name.charCodeAt(0) : 0;
+  return Math.abs(agent.id * 37 + nameChar * 13 + agent.hairStyle.length * 7);
+}
+
 interface VillagerSpriteSet {
   front: SpriteRect;
-  back: SpriteRect;
-  side: SpriteRect;
+  back?: SpriteRect;
+  side?: SpriteRect;
   /** True when the side sprite naturally faces left instead of right. */
   sideFacesLeft?: boolean;
+  skinBand?: SkinToneBand;
 }
 
 const ADULT_SPRITES = {
@@ -18,56 +42,66 @@ const ADULT_SPRITES = {
     front: { sx: 37, sy: 17, sw: 61, sh: 105 },
     back: { sx: 157, sy: 17, sw: 60, sh: 105 },
     side: { sx: 161, sy: 128, sw: 53, sh: 110 },
+    skinBand: 'light' as SkinToneBand,
   },
   lumberjack: {
     front: { sx: 295, sy: 17, sw: 91, sh: 105 },
     back: { sx: 298, sy: 128, sw: 61, sh: 110 },
     side: { sx: 420, sy: 128, sw: 68, sh: 110 },
+    skinBand: 'light' as SkinToneBand,
   },
   blacksmith: {
     front: { sx: 524, sy: 20, sw: 92, sh: 102 },
     back: { sx: 539, sy: 128, sw: 72, sh: 105 },
     side: { sx: 650, sy: 21, sw: 88, sh: 101 },
     sideFacesLeft: true,
+    skinBand: 'medium' as SkinToneBand,
   },
   merchant: {
     front: { sx: 808, sy: 22, sw: 65, sh: 100 },
     back: { sx: 930, sy: 20, sw: 61, sh: 102 },
     side: { sx: 933, sy: 128, sw: 65, sh: 110 },
+    skinBand: 'light' as SkinToneBand,
   },
   fisher: {
     front: { sx: 43, sy: 282, sw: 74, sh: 97 },
     back: { sx: 44, sy: 385, sw: 55, sh: 110 },
     side: { sx: 146, sy: 275, sw: 69, sh: 104 },
     sideFacesLeft: true,
+    skinBand: 'light' as SkinToneBand,
   },
   apothecary: {
     front: { sx: 306, sy: 280, sw: 76, sh: 99 },
     back: { sx: 419, sy: 385, sw: 67, sh: 107 },
     side: { sx: 295, sy: 385, sw: 68, sh: 107 },
+    skinBand: 'light' as SkinToneBand,
   },
   baker: {
     front: { sx: 552, sy: 276, sw: 73, sh: 103 },
     back: { sx: 543, sy: 385, sw: 67, sh: 107 },
     side: { sx: 662, sy: 276, sw: 66, sh: 103 },
     sideFacesLeft: true,
+    skinBand: 'light' as SkinToneBand,
   },
   gathererF: {
     front: { sx: 812, sy: 279, sw: 70, sh: 100 },
     back: { sx: 918, sy: 278, sw: 68, sh: 101 },
     side: { sx: 932, sy: 385, sw: 65, sh: 107 },
+    skinBand: 'light' as SkinToneBand,
   },
   elderM: {
     front: { sx: 42, sy: 556, sw: 60, sh: 79 },
     back: { sx: 804, sy: 548, sw: 64, sh: 87 },
     side: { sx: 164, sy: 550, sw: 51, sh: 85 },
     sideFacesLeft: true,
+    skinBand: 'light' as SkinToneBand,
   },
   elderF: {
     front: { sx: 42, sy: 802, sw: 61, sh: 96 },
     back: { sx: 808, sy: 802, sw: 52, sh: 96 },
     side: { sx: 426, sy: 802, sw: 52, sh: 96 },
     sideFacesLeft: true,
+    skinBand: 'light' as SkinToneBand,
   },
 } satisfies Record<string, VillagerSpriteSet>;
 
@@ -100,23 +134,343 @@ const ADULT_VARIETY_SPRITES = {
   elderBroomF: { sx: 1137, sy: 348, sw: 100, sh: 153 },
 } satisfies Record<string, SpriteRect>;
 
-type SelectedAdultVisual =
-  | { kind: 'sheet'; set: VillagerSpriteSet }
-  | { kind: 'variety'; rect: SpriteRect; isDedicatedJob: boolean };
+const MEN_VARIETY_SETS: readonly VillagerSpriteSet[] = [
+  // Light skin
+  {
+    skinBand: 'light',
+    front: { sx: 40, sy: 19, sw: 67, sh: 123 },
+    back: { sx: 499, sy: 16, sw: 65, sh: 121 },
+    side: { sx: 1099, sy: 19, sw: 54, sh: 123 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 39, sy: 315, sw: 70, sh: 124 },
+    side: { sx: 1098, sy: 315, sw: 52, sh: 126 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 343, sy: 307, sw: 68, sh: 133 },
+    side: { sx: 629, sy: 307, sw: 69, sh: 134 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 40, sy: 455, sw: 69, sh: 128 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 342, sy: 757, sw: 69, sh: 124 },
+  },
+  // Medium / Tan skin
+  {
+    skinBand: 'medium',
+    front: { sx: 344, sy: 169, sw: 63, sh: 123 },
+    back: { sx: 499, sy: 169, sw: 64, sh: 119 },
+    side: { sx: 642, sy: 170, sw: 56, sh: 119 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 342, sy: 605, sw: 69, sh: 127 },
+    side: { sx: 630, sy: 605, sw: 67, sh: 127 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 791, sy: 755, sw: 68, sh: 126 },
+    side: { sx: 940, sy: 758, sw: 60, sh: 124 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 795, sy: 167, sw: 61, sh: 126 },
+    side: { sx: 949, sy: 170, sw: 53, sh: 123 },
+  },
+  // Dark skin
+  {
+    skinBand: 'dark',
+    front: { sx: 639, sy: 20, sw: 63, sh: 122 },
+    side: { sx: 949, sy: 20, sw: 53, sh: 122 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 40, sy: 162, sw: 68, sh: 130 },
+    side: { sx: 642, sy: 170, sw: 56, sh: 119 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 344, sy: 457, sw: 67, sh: 129 },
+    side: { sx: 1096, sy: 461, sw: 54, sh: 125 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 790, sy: 603, sw: 71, sh: 129 },
+    side: { sx: 940, sy: 607, sw: 62, sh: 125 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 630, sy: 758, sw: 68, sh: 123 },
+    side: { sx: 949, sy: 314, sw: 53, sh: 127 },
+  },
+];
 
-function selectAdultSpriteVisual(agent: Agent): SelectedAdultVisual {
-  const variant = Math.abs(agent.id) % 4;
+const WOMEN_VARIETY_SETS: readonly VillagerSpriteSet[] = [
+  // Light skin
+  {
+    skinBand: 'light',
+    front: { sx: 30, sy: 23, sw: 68, sh: 129 },
+    back: { sx: 269, sy: 23, sw: 69, sh: 129 },
+    side: { sx: 415, sy: 24, sw: 62, sh: 128 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 25, sy: 178, sw: 77, sh: 130 },
+    back: { sx: 266, sy: 178, sw: 77, sh: 129 },
+    side: { sx: 1315, sy: 185, sw: 62, sh: 123 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 28, sy: 326, sw: 70, sh: 136 },
+    back: { sx: 269, sy: 326, sw: 69, sh: 136 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 28, sy: 483, sw: 70, sh: 125 },
+    back: { sx: 269, sy: 482, sw: 69, sh: 138 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 634, sy: 183, sw: 67, sh: 125 },
+    side: { sx: 413, sy: 182, sw: 69, sh: 126 },
+    sideFacesLeft: true,
+  },
+  // Medium / Tan skin
+  {
+    skinBand: 'medium',
+    front: { sx: 420, sy: 330, sw: 68, sh: 132 },
+    side: { sx: 516, sy: 330, sw: 64, sh: 128 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 625, sy: 329, sw: 68, sh: 133 },
+    side: { sx: 516, sy: 330, sw: 64, sh: 128 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 423, sy: 476, sw: 68, sh: 144 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 927, sy: 623, sw: 69, sh: 120 },
+    back: { sx: 1312, sy: 623, sw: 68, sh: 117 },
+    side: { sx: 1195, sy: 623, sw: 60, sh: 117 },
+  },
+  // Dark skin
+  {
+    skinBand: 'dark',
+    front: { sx: 943, sy: 15, sw: 66, sh: 140 },
+    side: { sx: 1315, sy: 24, sw: 60, sh: 130 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 943, sy: 183, sw: 66, sh: 125 },
+    side: { sx: 1073, sy: 185, sw: 61, sh: 123 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 928, sy: 333, sw: 73, sh: 131 },
+    back: { sx: 1067, sy: 335, sw: 69, sh: 129 },
+    side: { sx: 1064, sy: 477, sw: 60, sh: 143 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 433, sy: 623, sw: 62, sh: 125 },
+    back: { sx: 753, sy: 623, sw: 67, sh: 124 },
+  },
+];
+
+const ELDER_MEN_VARIETY_SETS: readonly VillagerSpriteSet[] = [
+  {
+    skinBand: 'light',
+    front: { sx: 29, sy: 20, sw: 73, sh: 108 },
+    back: { sx: 310, sy: 19, sw: 70, sh: 109 },
+    side: { sx: 739, sy: 24, sw: 57, sh: 104 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 479, sy: 25, sw: 62, sh: 103 },
+    side: { sx: 739, sy: 24, sw: 57, sh: 104 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 1030, sy: 18, sw: 84, sh: 110 },
+    side: { sx: 1183, sy: 24, sw: 58, sh: 104 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 29, sy: 387, sw: 73, sh: 113 },
+    back: { sx: 311, sy: 388, sw: 70, sh: 112 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 29, sy: 147, sw: 73, sh: 110 },
+    back: { sx: 310, sy: 147, sw: 71, sh: 110 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 1038, sy: 388, sw: 75, sh: 117 },
+    side: { sx: 1308, sy: 391, sw: 60, sh: 112 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 29, sy: 147, sw: 73, sh: 110 },
+    back: { sx: 310, sy: 147, sw: 71, sh: 110 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 1038, sy: 388, sw: 75, sh: 117 },
+    side: { sx: 1172, sy: 386, sw: 67, sh: 115 },
+    sideFacesLeft: true,
+  },
+];
+
+const ELDER_WOMEN_VARIETY_SETS: readonly VillagerSpriteSet[] = [
+  {
+    skinBand: 'light',
+    front: { sx: 1045, sy: 154, sw: 76, sh: 103 },
+    side: { sx: 1183, sy: 156, sw: 56, sh: 101 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 485, sy: 264, sw: 61, sh: 117 },
+    side: { sx: 743, sy: 264, sw: 56, sh: 117 },
+  },
+  {
+    skinBand: 'light',
+    front: { sx: 478, sy: 637, sw: 72, sh: 120 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 482, sy: 511, sw: 64, sh: 118 },
+    side: { sx: 738, sy: 512, sw: 60, sh: 119 },
+  },
+  {
+    skinBand: 'medium',
+    front: { sx: 1037, sy: 640, sw: 66, sh: 120 },
+    side: { sx: 1179, sy: 640, sw: 59, sh: 120 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 479, sy: 154, sw: 63, sh: 103 },
+    side: { sx: 739, sy: 154, sw: 57, sh: 103 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 485, sy: 386, sw: 60, sh: 119 },
+    side: { sx: 738, sy: 386, sw: 56, sh: 119 },
+  },
+  {
+    skinBand: 'dark',
+    front: { sx: 29, sy: 513, sw: 73, sh: 118 },
+    back: { sx: 311, sy: 511, sw: 69, sh: 120 },
+  },
+];
+
+export type SelectedAdultVisual =
+  | { kind: 'sheet'; sheet: 'adults'; set: VillagerSpriteSet; needsJobOverlay?: boolean }
+  | { kind: 'variety'; rect: SpriteRect; isDedicatedJob: boolean; needsJobOverlay?: boolean }
+  | {
+      kind: 'directionalVariety';
+      sheet: 'menVariety' | 'womenVariety' | 'eldersVariety';
+      set: VillagerSpriteSet;
+      needsJobOverlay?: boolean;
+    };
+
+function pickBySkinAndSeed(
+  pool: readonly VillagerSpriteSet[],
+  skinBand: SkinToneBand,
+  seed: number
+): VillagerSpriteSet {
+  const matched = pool.filter((entry) => entry.skinBand === skinBand);
+  const candidates = matched.length > 0 ? matched : pool;
+  return candidates[seed % candidates.length];
+}
+
+export function selectAdultSpriteVisual(agent: Agent): SelectedAdultVisual {
+  const seed = getAgentAppearanceSeed(agent);
+  const variant = seed % 6;
+  const skinBand = classifySkinToneBand(agent.skin);
 
   if (agent.isElder) {
     if (agent.sex === 'F') {
-      if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderCaneF, isDedicatedJob: true };
-      if (variant === 2) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderGathererF, isDedicatedJob: true };
-      if (variant === 3) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderWeaverF, isDedicatedJob: true };
-      return { kind: 'sheet', set: ADULT_SPRITES.elderF };
+      if (skinBand === 'light' && variant === 4) {
+        return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderCaneF, isDedicatedJob: true };
+      }
+      if (skinBand === 'light' && variant === 5) {
+        return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.elderF };
+      }
+      if (skinBand === 'medium' && variant === 5) {
+        return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderGathererF, isDedicatedJob: true };
+      }
+      return {
+        kind: 'directionalVariety',
+        sheet: 'eldersVariety',
+        set: pickBySkinAndSeed(ELDER_WOMEN_VARIETY_SETS, skinBand, seed),
+      };
     }
-    if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderWalkerM, isDedicatedJob: true };
-    if (variant === 2) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderPipeM, isDedicatedJob: true };
-    return { kind: 'sheet', set: ADULT_SPRITES.elderM };
+
+    if (skinBand === 'light' && variant === 4) {
+      return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderWalkerM, isDedicatedJob: true };
+    }
+    if (skinBand === 'light' && variant === 5) {
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.elderM };
+    }
+    if (skinBand === 'medium' && variant === 5) {
+      return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.elderPipeM, isDedicatedJob: true };
+    }
+    return {
+      kind: 'directionalVariety',
+      sheet: 'eldersVariety',
+      set: pickBySkinAndSeed(ELDER_MEN_VARIETY_SETS, skinBand, seed),
+    };
+  }
+
+  // Aldeanas adultas y adolescentes (womenVariety + sets clásicos de oficio femenino)
+  if (agent.sex === 'F') {
+    if (agent.job === 'Curandero' && variant < 2 && skinBand !== 'dark') {
+      return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.curandero, isDedicatedJob: true };
+    }
+    if (agent.job === 'Boticario' && variant < 2 && skinBand !== 'dark') {
+      return {
+        kind: 'variety',
+        rect: variant === 0 ? ADULT_VARIETY_SPRITES.apothecary2 : ADULT_VARIETY_SPRITES.apothecary3,
+        isDedicatedJob: true,
+      };
+    }
+    if (agent.job === 'Artesano' && variant < 2 && skinBand === 'light') {
+      return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.weaverF, isDedicatedJob: true };
+    }
+    if (agent.job === 'Erudito' && variant === 0 && skinBand !== 'dark') {
+      return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.scholar, isDedicatedJob: true };
+    }
+    if (skinBand === 'light' && variant === 5) {
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.gathererF, needsJobOverlay: true };
+    }
+    if (skinBand === 'medium' && variant === 5) {
+      return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.gathererBag, isDedicatedJob: false, needsJobOverlay: true };
+    }
+    return {
+      kind: 'directionalVariety',
+      sheet: 'womenVariety',
+      set: pickBySkinAndSeed(WOMEN_VARIETY_SETS, skinBand, seed),
+      needsJobOverlay: true,
+    };
+  }
+
+  // Hombres adultos y adolescentes: mezclar oficios dedicados (piel clara/trigueña) + menVariety (todos los tonos)
+  if (skinBand === 'dark' || variant >= 3) {
+    return {
+      kind: 'directionalVariety',
+      sheet: 'menVariety',
+      set: pickBySkinAndSeed(MEN_VARIETY_SETS, skinBand, seed),
+      needsJobOverlay: true,
+    };
   }
 
   switch (agent.job) {
@@ -137,56 +491,41 @@ function selectAdultSpriteVisual(agent: Agent): SelectedAdultVisual {
         isDedicatedJob: true,
       };
     case 'Artesano':
-      return {
-        kind: 'variety',
-        rect: agent.sex === 'F' ? ADULT_VARIETY_SPRITES.weaverF : ADULT_VARIETY_SPRITES.carpenterApron,
-        isDedicatedJob: true,
-      };
+      return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.carpenterApron, isDedicatedJob: true };
     case 'Curandero':
-      return {
-        kind: 'variety',
-        rect: variant % 2 === 0 ? ADULT_VARIETY_SPRITES.curandero : ADULT_VARIETY_SPRITES.apothecary2,
-        isDedicatedJob: true,
-      };
+      return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.curandero, isDedicatedJob: true };
     case 'Agricultor':
       if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.farmer2, isDedicatedJob: true };
       if (variant === 2) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.farmer3, isDedicatedJob: true };
-      return { kind: 'sheet', set: ADULT_SPRITES.farmer };
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.farmer };
     case 'Leñador':
-      if (variant % 2 === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.lumberjack2, isDedicatedJob: true };
-      return { kind: 'sheet', set: ADULT_SPRITES.lumberjack };
+      if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.lumberjack2, isDedicatedJob: true };
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.lumberjack };
     case 'Herrero':
-      if (variant % 2 === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.blacksmith2, isDedicatedJob: true };
-      return { kind: 'sheet', set: ADULT_SPRITES.blacksmith };
+      if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.blacksmith2, isDedicatedJob: true };
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.blacksmith };
     case 'Pescador':
-      if (variant % 2 === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.fisher2, isDedicatedJob: true };
-      return { kind: 'sheet', set: ADULT_SPRITES.fisher };
+      if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.fisher2, isDedicatedJob: true };
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.fisher };
     case 'Boticario':
       if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.apothecary2, isDedicatedJob: true };
-      if (variant === 2) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.apothecary3, isDedicatedJob: true };
-      return { kind: 'sheet', set: ADULT_SPRITES.apothecary };
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.apothecary };
     case 'Panadero':
       if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.baker2, isDedicatedJob: true };
       if (variant === 2) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.baker3, isDedicatedJob: true };
-      if (variant === 3) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.baker4, isDedicatedJob: true };
-      return { kind: 'sheet', set: ADULT_SPRITES.baker };
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.baker };
     case 'Comerciante':
     case 'Banquero':
     case 'Almacenero':
       if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.mayor, isDedicatedJob: false };
-      if (agent.sex === 'F' && variant === 2) {
-        return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.gathererBag, isDedicatedJob: false };
-      }
-      return { kind: 'sheet', set: ADULT_SPRITES.merchant };
+      return { kind: 'sheet', sheet: 'adults', set: ADULT_SPRITES.merchant };
     default:
-      if (agent.sex === 'F') {
-        if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.gathererF2, isDedicatedJob: false };
-        if (variant === 2) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.gathererBag, isDedicatedJob: false };
-        return { kind: 'sheet', set: ADULT_SPRITES.gathererF };
-      }
-      if (variant === 1) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.farmer3, isDedicatedJob: false };
-      if (variant === 2) return { kind: 'variety', rect: ADULT_VARIETY_SPRITES.carpenterApron, isDedicatedJob: false };
-      return { kind: 'sheet', set: ADULT_SPRITES.merchant };
+      return {
+        kind: 'directionalVariety',
+        sheet: 'menVariety',
+        set: pickBySkinAndSeed(MEN_VARIETY_SETS, skinBand, seed),
+        needsJobOverlay: true,
+      };
   }
 }
 
@@ -244,9 +583,31 @@ function getAgentFacing(agent: Agent): { moving: boolean; dx: number; dy: number
   return { moving: prev.moving, dx: prev.dx, dy: prev.dy };
 }
 
+const VARIETY_SHEET_EXTRA_BG: Record<
+  'menVariety' | 'womenVariety' | 'eldersVariety',
+  readonly [number, number, number][]
+> = {
+  menVariety: [
+    [161, 177, 184],
+    [148, 163, 173],
+    [176, 189, 197],
+  ],
+  womenVariety: [
+    [148, 161, 170],
+    [138, 151, 159],
+    [164, 176, 184],
+  ],
+  eldersVariety: [
+    [143, 159, 167],
+    [155, 171, 179],
+    [170, 184, 192],
+  ],
+};
+
 /**
- * Renderizado pixel-art 16-bit para aldeanos adultos y ancianos usando villagers-adults.png
- * con fallback procedural automático y equipamiento/insignias nítidas.
+ * Renderizado pixel-art 16-bit para aldeanos adultos y ancianos usando villagers-adults.png,
+ * villagers-variety.jpg, villagers-men-variety.jpg, villagers-women-variety.jpg y
+ * villagers-elders-variety.jpg con fallback procedural automático y equipamiento/insignias nítidas.
  */
 export function drawAdultVillager(
   ctx: CanvasRenderingContext2D,
@@ -287,10 +648,31 @@ export function drawAdultVillager(
       tolerance: 38,
       extraBgColors: [[141, 153, 163], [120, 134, 147]],
     });
+  } else if (visual.kind === 'directionalVariety') {
+    const s = visual.set;
+    if (isBack && s.back) {
+      activeRect = s.back;
+    } else if (isSide && s.side) {
+      activeRect = s.side;
+      flipX = s.sideFacesLeft ? motion.dx > 0 : motion.dx < 0;
+    } else {
+      activeRect = s.front;
+      flipX = moving && motion.dx < -0.15;
+    }
+    sprite = getCutoutSprite(visual.sheet, activeRect.sx, activeRect.sy, activeRect.sw, activeRect.sh, {
+      mode: 'flood',
+      tolerance: 40,
+      extraBgColors: [...VARIETY_SHEET_EXTRA_BG[visual.sheet]],
+    });
   } else {
-    activeRect = isBack ? visual.set.back : isSide ? visual.set.side : visual.set.front;
+    activeRect =
+      isBack && visual.set.back
+        ? visual.set.back
+        : isSide && visual.set.side
+          ? visual.set.side
+          : visual.set.front;
     flipX = isSide ? (visual.set.sideFacesLeft ? motion.dx > 0 : motion.dx < 0) : false;
-    sprite = getCutoutSprite('adults', activeRect.sx, activeRect.sy, activeRect.sw, activeRect.sh, {
+    sprite = getCutoutSprite(visual.sheet, activeRect.sx, activeRect.sy, activeRect.sw, activeRect.sh, {
       mode: 'flood',
       tolerance: 34,
     });
@@ -315,12 +697,22 @@ export function drawAdultVillager(
       ctx.fillRect(-3, dy - 4, 6, 3);
       ctx.fillStyle = '#facc15';
       ctx.fillRect(-3, dy - 1, 6, 1);
-    } else if (visual.kind === 'sheet' && agent.job === 'Alcalde') {
+    } else if (visual.needsJobOverlay && agent.job === 'Alcalde') {
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(-5, dy - 1, 10, 2);
       ctx.fillRect(-3, dy - 4, 6, 3);
       ctx.fillStyle = '#facc15';
       ctx.fillRect(-3, dy - 1, 6, 1);
+    } else if (visual.needsJobOverlay && agent.job === 'Minero') {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-4, dy, 8, 3);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-1, dy + 1, 2, 2);
+    } else if (visual.needsJobOverlay && agent.job === 'Guardián') {
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-8, dy + 4, 1, 16);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(-9, dy + 1, 3, 3);
     }
 
     const isDockFishing =

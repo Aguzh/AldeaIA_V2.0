@@ -297,4 +297,85 @@ test('spriteLoader gracefully falls back to null in Node without Image/DOM and c
   assert.equal(nonIntegerRects.length, 0);
 });
 
+test('villager variety selectors assign deterministic skin-tone-matched visuals across adults, elders, and isolated children', async () => {
+  const { classifySkinToneBand, selectAdultSpriteVisual } = await import('./adultVillagers');
+  const { selectChildSpriteVisual } = await import('./childVillagers');
 
+  assert.equal(classifySkinToneBand('#fde2c4'), 'light');
+  assert.equal(classifySkinToneBand('#f5cba7'), 'light');
+  assert.equal(classifySkinToneBand('#e0ac69'), 'medium');
+  assert.equal(classifySkinToneBand('#c68642'), 'medium');
+  assert.equal(classifySkinToneBand('#9f6334'), 'dark');
+  assert.equal(classifySkinToneBand('#784421'), 'dark');
+
+  const state = createInitialState();
+  const base = state.agents[0];
+  assert.ok(base);
+
+  const skins = ['#fde2c4', '#e0ac69', '#784421'] as const;
+
+  // Hombres y mujeres adultos producen múltiples variantes determinísticas y emparejadas por tono de piel
+  const menSignatures = new Set<string>();
+  const womenSignatures = new Set<string>();
+  const elderSignatures = new Set<string>();
+  const childSignatures = new Set<string>();
+
+  for (let i = 0; i < 18; i++) {
+    const skin = skins[i % skins.length];
+    const man = { ...base, id: 500 + i, sex: 'M' as const, isChild: false, isElder: false, job: 'Recolector' as const, skin };
+    const manPick1 = selectAdultSpriteVisual(man);
+    const manPick2 = selectAdultSpriteVisual(man);
+    assert.deepEqual(manPick1, manPick2, 'Adult male sprite selection must be deterministic');
+    menSignatures.add(JSON.stringify(manPick1));
+    if (skin === '#784421') {
+      assert.equal(manPick1.kind, 'directionalVariety');
+      assert.equal(manPick1.sheet, 'menVariety');
+      assert.equal(manPick1.set.skinBand, 'dark');
+    }
+
+    const woman = { ...base, id: 600 + i, sex: 'F' as const, isChild: false, isElder: false, job: 'Recolector' as const, skin };
+    const womanPick1 = selectAdultSpriteVisual(woman);
+    const womanPick2 = selectAdultSpriteVisual(woman);
+    assert.deepEqual(womanPick1, womanPick2, 'Adult female sprite selection must be deterministic');
+    womenSignatures.add(JSON.stringify(womanPick1));
+    if (skin === '#784421') {
+      assert.equal(womanPick1.kind, 'directionalVariety');
+      assert.equal(womanPick1.sheet, 'womenVariety');
+      assert.equal(womanPick1.set.skinBand, 'dark');
+    }
+
+    const elder = {
+      ...base,
+      id: 700 + i,
+      sex: (i % 2 === 0 ? 'M' : 'F') as 'M' | 'F',
+      isChild: false,
+      isElder: true,
+      skin,
+    };
+    const elderPick = selectAdultSpriteVisual(elder);
+    assert.deepEqual(elderPick, selectAdultSpriteVisual(elder));
+    elderSignatures.add(JSON.stringify(elderPick));
+
+    const child = {
+      ...base,
+      id: 800 + i,
+      sex: (i % 2 === 0 ? 'M' : 'F') as 'M' | 'F',
+      isChild: true,
+      isElder: false,
+      skin,
+    };
+    const childPick1 = selectChildSpriteVisual(child);
+    const childPick2 = selectChildSpriteVisual(child);
+    assert.deepEqual(childPick1, childPick2, 'Child sprite selection must be deterministic');
+    childSignatures.add(JSON.stringify(childPick1));
+    if (skin === '#784421') {
+      assert.equal(childPick1.kind, 'childrenVariety');
+      assert.equal(childPick1.set.skinBand, 'dark');
+    }
+  }
+
+  assert.ok(menSignatures.size >= 6, `Expected >= 6 distinct male visuals, got ${menSignatures.size}`);
+  assert.ok(womenSignatures.size >= 6, `Expected >= 6 distinct female visuals, got ${womenSignatures.size}`);
+  assert.ok(elderSignatures.size >= 6, `Expected >= 6 distinct elder visuals, got ${elderSignatures.size}`);
+  assert.ok(childSignatures.size >= 6, `Expected >= 6 distinct child visuals, got ${childSignatures.size}`);
+});

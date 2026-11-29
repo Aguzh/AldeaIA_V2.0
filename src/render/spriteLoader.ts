@@ -6,6 +6,10 @@ export type SpriteSheetKey =
   | 'adults'
   | 'children'
   | 'villagersVariety'
+  | 'menVariety'
+  | 'womenVariety'
+  | 'eldersVariety'
+  | 'childrenVariety'
   | 'catsBears'
   | 'dogFish';
 
@@ -37,6 +41,10 @@ const SHEET_PATHS: Record<SpriteSheetKey, string> = {
   adults: '/assets/sprites/villagers-adults.png',
   children: '/assets/sprites/villagers-children.png',
   villagersVariety: '/assets/sprites/villagers-variety.jpg',
+  menVariety: '/assets/sprites/villagers-men-variety.jpg',
+  womenVariety: '/assets/sprites/villagers-women-variety.jpg',
+  eldersVariety: '/assets/sprites/villagers-elders-variety.jpg',
+  childrenVariety: '/assets/sprites/villagers-children-variety.jpg',
   catsBears: '/assets/sprites/wildlife-cats-bears.jpg',
   dogFish: '/assets/sprites/dog-and-fish.jpg',
 };
@@ -65,6 +73,10 @@ const SHEET_DEFAULT_BG: Record<SpriteSheetKey, RgbColor> = {
   adults: [237, 232, 213],
   children: [214, 213, 209],
   villagersVariety: [119, 133, 144],
+  menVariety: [129, 142, 153],
+  womenVariety: [128, 141, 150],
+  eldersVariety: [130, 144, 153],
+  childrenVariety: [133, 147, 158],
   catsBears: [133, 147, 156],
   dogFish: [116, 133, 141],
 };

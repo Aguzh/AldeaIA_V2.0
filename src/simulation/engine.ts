@@ -168,7 +168,7 @@ export function pushFloatingEffect(
 
 const HAIR_STYLES: Agent['hairStyle'][] = ['short', 'long', 'mohawk', 'curly', 'ponytail', 'bald'];
 const HAIR_COLORS = ['#1e1b18', '#5c3a21', '#d4a359', '#9e3b24', '#cbd5e1', '#3b82f6'];
-const SKIN_TONES = ['#f5cba7', '#e0ac69', '#c68642', '#8d5524'];
+const SKIN_TONES = ['#fde2c4', '#f5cba7', '#e0ac69', '#c68642', '#9f6334', '#784421'];
 const SHIRT_COLORS = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
 
 const MALE_NAMES = ['Mateo', 'Lucas', 'Thiago', 'Bruno', 'Gael', 'Dante', 'Leo', 'Simón', 'Ian', 'Hugo'];

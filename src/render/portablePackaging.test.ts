@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 
 process.env.ALDEA_NO_LISTEN = '1';
 
-import {
+const {
   buildStandalonePackageJson,
   buildWindowsLauncher,
   collectPublicAssets,
-} from '../../server';
+} = await import('../../server');
 import { getSpriteSourceUrl, resetSpriteLoaderCachesForTest } from './spriteLoader';
 import { collectInlineSpritesMap, generatePortableHtml, PORTABLE_SPRITE_FILES } from '../../scripts/build-portable.mjs';
 
