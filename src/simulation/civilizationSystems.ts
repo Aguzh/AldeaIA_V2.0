@@ -12,7 +12,7 @@ import type {
   SimulationState,
   VillagePolitics,
 } from '../types/simulation';
-import { addLog, clamp, computeSeason, DAYS_PER_YEAR, electRepresentative, repairDamagedStructures } from './rules';
+import { addLog, clamp, DAYS_PER_YEAR, electRepresentative, repairDamagedStructures } from './rules';
 
 export const ALL_PERSONALITY_TRAITS: PersonalityTrait[] = [
   'ambicioso',
@@ -251,11 +251,6 @@ export function getTraitTradeMultiplier(agent: Agent): number {
   return clamp(mult, 0.8, 1.4);
 }
 
-export function getTraitDefenseBonus(agent: Agent): number {
-  const traits = getAgentTraits(agent);
-  return traits.includes('agresivo') ? 6 : traits.includes('independiente') ? 3 : 0;
-}
-
 export function recordAgentMemory(
   state: SimulationState,
   agent: Agent,
@@ -469,6 +464,15 @@ export function updateDynamicMarketPrices(state: SimulationState): void {
   prices.iron = scarcityPrice(totalIron, 0.8, 7);
   prices.tools = Math.max(8, Math.round((prices.copper + prices.iron) * 1.15));
   prices.medicine = Math.max(8, Math.round(12 * (state.agents.some((a) => a.isSick) ? 1.25 : 0.95) * inflation));
+
+  // Impacto de crisis activas sobre oferta/demanda: sequía/helada/plaga/hambruna encarecen el alimento.
+  const crisisFoodBoost = (state.crisisMonitor?.activeCrises ?? [])
+    .filter((c) => c.kind === 'drought' || c.kind === 'frost' || c.kind === 'blight' || c.kind === 'famine_risk')
+    .reduce((s, c) => s + c.severity, 0);
+  if (crisisFoodBoost > 0) {
+    prices.food = Math.max(prices.food, Math.round(3 + crisisFoodBoost / 14));
+    prices.bread = Math.max(prices.bread, Math.round(5 + crisisFoodBoost / 10));
+  }
 }
 
 export function updateEcosystemHealth(state: SimulationState): void {
@@ -799,6 +803,13 @@ export function divineTriggerEvent(
     trackDivineIntervention(state, 'resourcesGranted', 10, 'Intervención Divina bendijo la tierra con Cosecha Excepcional.');
     addLog(state, 'Acontecimiento positivo: ¡Cosecha excepcional en toda la aldea!', 'emerald');
   }
+
+  // Reacción emocional medible: los desastres (no la abundancia) deprimen el ánimo colectivo.
+  if (kind !== 'abundance') {
+    for (const a of state.agents) {
+      a.moodModifier = clamp(a.moodModifier - 14, -45, 45);
+    }
+  }
 }
 
 export function divineAdjustTaxRate(state: SimulationState, nextTaxPct: number): void {
@@ -831,8 +842,4 @@ export function divineGrantGlobalKnowledge(state: SimulationState, delta: number
   }
   trackDivineIntervention(state, 'knowledgeGranted', Math.abs(delta), `Intervención Divina modificó el Saber colectivo (${delta >= 0 ? '+' : ''}${delta}).`);
   addLog(state, `Intervención Divina: Saber colectivo ${delta >= 0 ? '+' : ''}${delta}.`, 'violet');
-}
-
-export function describeSeasonFromDay(day: number): string {
-  return computeSeason(day);
 }

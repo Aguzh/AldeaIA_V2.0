@@ -39,6 +39,46 @@ import {
   queryAIProvider,
 } from './aiProviders';
 
+test('crisis y clima impactan de forma reactiva en precios y ánimo (economía y sentimientos)', () => {
+  const state = createInitialState();
+  state.crisisMonitor = {
+    activeCrises: [
+      {
+        id: 'c1',
+        kind: 'drought',
+        title: 'Sequía Prolongada',
+        severity: 60,
+        daysActive: 1,
+        mitigationScore: 0,
+        causeChain: 'clima',
+        mitigatedBy: [],
+      },
+    ],
+    foodReserveDays: 1,
+    droughtStreakDays: 1,
+    scarcityAlert: true,
+    epidemicAlert: false,
+    lastEvaluationDay: 1,
+  };
+  state.marketPrices = {
+    food: 2,
+    bread: 4,
+    wood: 2,
+    stone: 3,
+    copper: 5,
+    iron: 7,
+    tools: 8,
+    medicine: 8,
+    inflationIndex: 1,
+  };
+  updateDynamicMarketPrices(state);
+  assert.ok(state.marketPrices.food >= 4, `El alimento debe encarecerse bajo sequía (food=${state.marketPrices.food})`);
+
+  const before = state.agents[0].moodModifier;
+  divineTriggerEvent(state, 'flood');
+  assert.ok(state.agents[0].moodModifier < before, 'Un desastre divino debe deprimir el ánimo colectivo');
+});
+
 test('parseStructuredAIJson extracts plain JSON, fenced JSON, and embedded JSON', () => {
   const plain = parseStructuredAIJson<{ action: string }>('{"action":"build_house"}');
   assert.deepEqual(plain, { action: 'build_house' });

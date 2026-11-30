@@ -21,14 +21,12 @@ import {
 import {
   divineSparkTraditionOrFestival,
   evaluateHistoricalFiguresDaily,
-  inheritPartialKnowledgeOnBirth,
   startFestivalForTradition,
   syncFamilyLineages,
   updateCultureAndTraditionsDaily,
 } from './cultureAndFamilies';
 import {
   diffuseDiscoveriesDaily,
-  DISCOVERY_CATALOG,
   divineAccelerateDiscovery,
   evaluateAutonomousDiscoveries,
 } from './discoveries';

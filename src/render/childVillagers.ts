@@ -201,6 +201,8 @@ const lastChildPos = new Map<
 >();
 
 function getChildFacing(agent: Agent): { moving: boolean; dx: number; dy: number } {
+  // Acota la caché por agente: las entradas de aldeanos fallecidos nunca se reutilizan.
+  if (lastChildPos.size > 1000) lastChildPos.clear();
   const prev = lastChildPos.get(agent.id);
   if (!prev) {
     lastChildPos.set(agent.id, {
@@ -239,7 +241,8 @@ export function drawChildVillager(
   ctx: CanvasRenderingContext2D,
   agent: Agent,
   selectedId: number | null,
-  animPhase: number
+  animPhase: number,
+  shadow?: { dx: number; dy: number; alpha: number }
 ): void {
   ctx.imageSmoothingEnabled = false;
   const x = Math.round(agent.x);
@@ -253,9 +256,14 @@ export function drawChildVillager(
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // Sombra nítida en píxeles
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
-  ctx.fillRect(-5, 9, 10, 3);
+  // Sombra nítida en píxeles: dos capas que siguen la posición del sol.
+  const shDx = Math.round(shadow?.dx ?? 0);
+  const shDy = Math.round(Math.min(4, shadow?.dy ?? 0));
+  const shAlpha = shadow?.alpha ?? 0.34;
+  ctx.fillStyle = `rgba(15, 23, 42, ${(shAlpha * 0.5).toFixed(2)})`;
+  ctx.fillRect(-6 + shDx, 10 + shDy, 12, 3);
+  ctx.fillStyle = `rgba(15, 23, 42, ${shAlpha.toFixed(2)})`;
+  ctx.fillRect(-4 + shDx, 10 + shDy, 8, 2);
 
   const motion = getChildFacing(agent);
   const moving = motion.moving;

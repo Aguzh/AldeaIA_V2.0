@@ -16,6 +16,7 @@ import {
   drawBuildingsAndFarms,
 } from './buildingsAndFarms';
 import { drawChildVillager } from './childVillagers';
+import { drawEnvironmentalDecoration } from './decoration';
 import {
   drawAtmosphericLighting,
   drawFires,
@@ -28,7 +29,6 @@ import {
 import {
   drawBiomeTerrain,
   drawBridge,
-  drawDistrictMarkers,
   drawRiverFish,
   drawRiverWater,
   drawRoads,
@@ -78,9 +78,9 @@ export function renderWorldScene(
   ctx.rect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   ctx.clip();
 
-  // 1. Terreno (biomas, zonas laterales, distritos emergentes y caminos)
+  // 1. Terreno (biomas y caminos) + decoración ambiental de suelo (sin bordes visibles de zona)
   drawBiomeTerrain(ctx, state.biome, state.season);
-  drawDistrictMarkers(ctx, state.districts ?? []);
+  drawEnvironmentalDecoration(ctx, state);
   drawRoads(ctx, state.roads);
 
   // 2. Río -> 3. Peces -> 4. Puente (los peces siempre nadan por debajo del puente)
@@ -115,9 +115,9 @@ export function renderWorldScene(
     if (occupancy.insideAgentIds.has(agent.id)) continue;
     drawFishingRipple(ctx, agent, animPhase);
     if (agent.isChild) {
-      drawChildVillager(ctx, agent, selAgentId, animPhase);
+      drawChildVillager(ctx, agent, selAgentId, animPhase, shadow);
     } else {
-      drawAdultVillager(ctx, agent, selAgentId, animPhase);
+      drawAdultVillager(ctx, agent, selAgentId, animPhase, shadow);
     }
   }
 

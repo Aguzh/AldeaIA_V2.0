@@ -105,9 +105,9 @@ export function DownloadLocalModal({ onClose }: DownloadLocalModalProps) {
 
         <div className="text-[11px] text-slate-400 leading-relaxed border-t border-slate-800 pt-3 flex flex-col gap-1.5">
           <div>
-            <strong className="text-slate-200">Conectar Qwen 2.5 en Ollama local:</strong> ejecutá{' '}
+            <strong className="text-slate-200">Conectar un modelo local en Ollama:</strong> ejecutá{' '}
             <code className="font-mono text-slate-200">OLLAMA_ORIGINS="*" ollama serve</code> y{' '}
-            <code className="font-mono text-slate-200">ollama run qwen2.5:3b</code>, luego activalo desde el botón superior de IA.
+            <code className="font-mono text-slate-200">ollama run llama3.2:3b</code> (o cualquier otro modelo), luego activalo desde el botón superior de IA y usá «Detectar modelos instalados».
           </div>
           <div>
             <strong className="text-slate-200">Empaquetado Escritorio / Offline:</strong> El archivo <code className="font-mono text-slate-200">aldea-ia-local.html</code> y el paquete Node.js (<code className="font-mono text-slate-200">.zip</code>) funcionan 100% offline y están listos para encapsulado futuro en PWA o Tauri (<code className="font-mono text-slate-200">.exe</code>).

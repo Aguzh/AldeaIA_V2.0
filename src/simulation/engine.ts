@@ -6,7 +6,6 @@ import {
   AGE_PARTNER_MIN_YEARS,
   applyQwenActions,
   assignBalancedJob,
-  assignMentorships,
   assignQwenAppearanceSetup,
   buildQwenVillageTelemetry,
   canAgentRest,
@@ -21,7 +20,6 @@ import {
   computeAgentHappiness,
   computeAgentImportance,
   computeEra,
-  computeExpectedLifespan,
   computeSeason,
   computeUnlockedSkills,
   consumeConstructionResources,
@@ -105,7 +103,6 @@ import {
   syncAgentSkills,
   syncSpecialBuildingStaff,
   tameWildAnimal,
-  transferInheritance,
   transferMaterialsToConstructor,
   triggerLightningStorm,
   withdrawResourceFromHouse,
@@ -114,6 +111,7 @@ import {
 } from './rules';
 import type {
   Agent,
+  FarmPlot,
   QwenAction,
   ResourceCostMap,
   ResourceInventory,
@@ -130,8 +128,10 @@ import {
   trackNaturalProgress,
 } from './civilizationSystems';
 import {
+  DEFAULT_LOCAL_MODEL,
   createDefaultAIConfig,
   ensureAIConfig,
+  isExternalAIActive,
   parseStructuredAIJson,
   queryAIProvider,
 } from './aiProviders';
@@ -181,6 +181,9 @@ const MALE_NAMES = ['Mateo', 'Lucas', 'Thiago', 'Bruno', 'Gael', 'Dante', 'Leo',
 const FEMALE_NAMES = ['Luna', 'Sofía', 'Alma', 'Mía', 'Vera', 'Nina', 'Clara', 'Zoe', 'Elena', 'Sara'];
 
 let ollamaDecisionInFlight = false;
+
+// Rastrea la última posición de cada aldeano para detectar y resolver atascos de ruta/tarea.
+const agentLastPositions = new Map<number, { x: number; y: number; stuckTicks: number }>();
 
 export function createAgent(
   id: number,
@@ -285,20 +288,21 @@ export function createAgent(
   };
 }
 
-export function spawnSettlers(state: SimulationState, count: number): number {
+export function spawnSettlers(state: SimulationState, count: number, preferredName?: string): number {
   const safeCount = Number.isFinite(count) ? clamp(Math.round(count), 0, 12) : 0;
   let spawned = 0;
+  const cleanName = typeof preferredName === 'string' ? preferredName.trim().slice(0, 24) : '';
   for (let i = 0; i < safeCount; i++) {
     const id = state.nextId++;
     const sex: 'M' | 'F' = id % 2 === 0 ? 'M' : 'F';
     const pool = sex === 'M' ? MALE_NAMES : FEMALE_NAMES;
-    const name = `${pool[id % pool.length]} ${String.fromCharCode(65 + (id % 26))}.`;
+    const name = i === 0 && cleanName ? cleanName : `${pool[id % pool.length]} ${String.fromCharCode(65 + (id % 26))}.`;
     const settler = createAgent(
       id,
       name,
       sex,
-      WORLD_CENTER_X + (Math.random() - 0.5) * 220,
-      SOUTH_CENTER_Y + (Math.random() - 0.5) * 160,
+      WORLD_CENTER_X + (Math.random() - 0.5) * 440,
+      SOUTH_CENTER_Y + (Math.random() - 0.5) * 320,
       'Colono recién llegado',
       19 + (id % 8)
     );
@@ -326,12 +330,12 @@ export function spawnResource(
   bypassPause = false
 ): boolean {
   if (state.resourcesPaused && !bypassPause) return false;
-  const clampedX = clamp(x, 30, CANVAS_WIDTH - 30);
-  let clampedY = clamp(y, NORTH_LAND_MIN_Y + 6, CANVAS_HEIGHT - 30);
+  const clampedX = clamp(x, 60, CANVAS_WIDTH - 60);
+  let clampedY = clamp(y, NORTH_LAND_MIN_Y + 12, CANVAS_HEIGHT - 60);
   if (isPointInRiverWater(clampedX, clampedY, null)) {
-    clampedY = clampedY < (RIVER_TOP_Y + RIVER_BOTTOM_Y) / 2 ? NORTH_LAND_MAX_Y - 12 : SAFE_LAND_MIN_Y + 14;
+    clampedY = clampedY < (RIVER_TOP_Y + RIVER_BOTTOM_Y) / 2 ? NORTH_LAND_MAX_Y - 24 : SAFE_LAND_MIN_Y + 28;
   }
-  const clearSpot = findNearestClearResourceSpot(state, type, clampedX, clampedY, 10, true);
+  const clearSpot = findNearestClearResourceSpot(state, type, clampedX, clampedY, 20, true);
   const maxAmt = 8;
   state.resources.push({
     id: state.nextId++,
@@ -354,12 +358,12 @@ function pickBiasedResourceX(type: ResourceNode['type']): number {
     type === 'oak_wood' ||
     type === 'food'
   ) {
-    return 30 + Math.random() * (FOREST_MAX_X - 48);
+    return 60 + Math.random() * (FOREST_MAX_X - 96);
   }
   if (type === 'stone' || type === 'copper' || type === 'iron' || type === 'silver' || type === 'gold') {
-    return MOUNTAIN_MIN_X + 20 + Math.random() * (CANVAS_WIDTH - MOUNTAIN_MIN_X - 50);
+    return MOUNTAIN_MIN_X + 40 + Math.random() * (CANVAS_WIDTH - MOUNTAIN_MIN_X - 100);
   }
-  return FOREST_MAX_X + 36 + Math.random() * (MOUNTAIN_MIN_X - FOREST_MAX_X - 72);
+  return FOREST_MAX_X + 72 + Math.random() * (MOUNTAIN_MIN_X - FOREST_MAX_X - 144);
 }
 
 export function createInitialState(): SimulationState {
@@ -393,10 +397,10 @@ export function createInitialState(): SimulationState {
     farms: [],
     roads: [],
     graveyard: {
-      x: 985,
-      y: 552,
-      width: 120,
-      height: 92,
+      x: 1970,
+      y: 1104,
+      width: 240,
+      height: 184,
       graves: [],
     },
     pendingBabyNames: [],
@@ -443,7 +447,7 @@ export function createInitialState(): SimulationState {
     ollama: {
       enabled: false,
       url: 'http://localhost:11434/api/generate',
-      model: 'qwen2.5:3b',
+      model: DEFAULT_LOCAL_MODEL,
     },
     aiConfig: createDefaultAIConfig(),
     interventionMode: 'intervention',
@@ -466,8 +470,8 @@ export function createInitialState(): SimulationState {
         i + 1,
         MALE_NAMES[i],
         'M',
-        WORLD_CENTER_X - 190 + Math.random() * 380,
-        SAFE_LAND_MIN_Y + 90 + Math.random() * 200,
+        WORLD_CENTER_X - 380 + Math.random() * 760,
+        SAFE_LAND_MIN_Y + 180 + Math.random() * 400,
         null,
         20 + (i % 6)
       )
@@ -479,8 +483,8 @@ export function createInitialState(): SimulationState {
         i + 6,
         FEMALE_NAMES[i],
         'F',
-        WORLD_CENTER_X - 190 + Math.random() * 380,
-        SAFE_LAND_MIN_Y + 90 + Math.random() * 200,
+        WORLD_CENTER_X - 380 + Math.random() * 760,
+        SAFE_LAND_MIN_Y + 180 + Math.random() * 400,
         null,
         20 + ((i + 2) % 6)
       )
@@ -502,10 +506,10 @@ export function createInitialState(): SimulationState {
     spawnResource(
       state,
       t,
-      32 + Math.random() * (FOREST_MAX_X - 50),
+      64 + Math.random() * (FOREST_MAX_X - 100),
       inNorth
-        ? NORTH_LAND_MIN_Y + 26 + Math.random() * (NORTH_LAND_MAX_Y - NORTH_LAND_MIN_Y - 52)
-        : SAFE_LAND_MIN_Y + 24 + Math.random() * (CANVAS_HEIGHT - SAFE_LAND_MIN_Y - 72),
+        ? NORTH_LAND_MIN_Y + 52 + Math.random() * (NORTH_LAND_MAX_Y - NORTH_LAND_MIN_Y - 104)
+        : SAFE_LAND_MIN_Y + 48 + Math.random() * (CANVAS_HEIGHT - SAFE_LAND_MIN_Y - 144),
       true
     );
   }
@@ -517,10 +521,10 @@ export function createInitialState(): SimulationState {
     spawnResource(
       state,
       t,
-      MOUNTAIN_MIN_X + 20 + Math.random() * (CANVAS_WIDTH - MOUNTAIN_MIN_X - 50),
+      MOUNTAIN_MIN_X + 40 + Math.random() * (CANVAS_WIDTH - MOUNTAIN_MIN_X - 100),
       inNorth
-        ? NORTH_LAND_MIN_Y + 26 + Math.random() * (NORTH_LAND_MAX_Y - NORTH_LAND_MIN_Y - 52)
-        : SAFE_LAND_MIN_Y + 24 + Math.random() * (CANVAS_HEIGHT - SAFE_LAND_MIN_Y - 72),
+        ? NORTH_LAND_MIN_Y + 52 + Math.random() * (NORTH_LAND_MAX_Y - NORTH_LAND_MIN_Y - 104)
+        : SAFE_LAND_MIN_Y + 48 + Math.random() * (CANVAS_HEIGHT - SAFE_LAND_MIN_Y - 144),
       true
     );
   }
@@ -531,10 +535,10 @@ export function createInitialState(): SimulationState {
     spawnResource(
       state,
       'coins',
-      FOREST_MAX_X + 55 + Math.random() * (MOUNTAIN_MIN_X - FOREST_MAX_X - 110),
+      FOREST_MAX_X + 110 + Math.random() * (MOUNTAIN_MIN_X - FOREST_MAX_X - 220),
       inNorth
-        ? NORTH_LAND_MIN_Y + 32 + Math.random() * (NORTH_LAND_MAX_Y - NORTH_LAND_MIN_Y - 64)
-        : SAFE_LAND_MIN_Y + 26 + Math.random() * (CANVAS_HEIGHT - SAFE_LAND_MIN_Y - 78),
+        ? NORTH_LAND_MIN_Y + 64 + Math.random() * (NORTH_LAND_MAX_Y - NORTH_LAND_MIN_Y - 128)
+        : SAFE_LAND_MIN_Y + 52 + Math.random() * (CANVAS_HEIGHT - SAFE_LAND_MIN_Y - 156),
       true
     );
   }
@@ -548,22 +552,26 @@ export function createInitialState(): SimulationState {
     createAnimal(
       state,
       'fish',
-      110 + i * 170,
-      RIVER_TOP_Y + 14 + (i % 3) * 16,
+      220 + i * 340,
+      RIVER_TOP_Y + 28 + (i % 3) * 32,
       FISH_VARIANTS[i % FISH_VARIANTS.length]
     );
   }
-  createAnimal(state, 'cat', WORLD_CENTER_X - 75, SOUTH_CENTER_Y - 15);
-  createAnimal(state, 'dog', WORLD_CENTER_X + 75, SOUTH_CENTER_Y + 15);
-  createAnimal(state, 'chicken', 420, SOUTH_CENTER_Y - 40);
-  createAnimal(state, 'chicken', 450, SOUTH_CENTER_Y - 10);
-  createAnimal(state, 'cow', 490, SOUTH_CENTER_Y + 50);
-  createAnimal(state, 'cow', 555, SOUTH_CENTER_Y + 80);
-  createAnimal(state, 'horse', 960, NORTH_CENTER_Y);
-  createAnimal(state, 'horse', 1010, SOUTH_CENTER_Y + 10);
-  createAnimal(state, 'sheep', 980, SOUTH_CENTER_Y - 60);
-  createAnimal(state, 'wildcat', 140, 180);
-  createAnimal(state, 'bear', 1270, 190);
+  createAnimal(state, 'cat', WORLD_CENTER_X - 150, SOUTH_CENTER_Y - 30);
+  createAnimal(state, 'dog', WORLD_CENTER_X + 150, SOUTH_CENTER_Y + 30);
+  createAnimal(state, 'chicken', 840, SOUTH_CENTER_Y - 80);
+  createAnimal(state, 'chicken', 900, SOUTH_CENTER_Y - 20);
+  createAnimal(state, 'cow', 980, SOUTH_CENTER_Y + 100);
+  createAnimal(state, 'cow', 1110, SOUTH_CENTER_Y + 160);
+  createAnimal(state, 'horse', 1920, NORTH_CENTER_Y);
+  createAnimal(state, 'horse', 2020, SOUTH_CENTER_Y + 20);
+  createAnimal(state, 'sheep', 1960, SOUTH_CENTER_Y - 120);
+  createAnimal(state, 'wildcat', 280, 360);
+  createAnimal(state, 'bear', 2540, 380);
+  createAnimal(state, 'bird', 420, 380);
+  createAnimal(state, 'bird', 1160, 520);
+  createAnimal(state, 'bird', 1600, 1680);
+  createAnimal(state, 'bird', 2040, 860);
 
   for (let i = 0; i < 120; i++) {
     state.rainDrops.push({
@@ -588,7 +596,68 @@ function setAgentTask(agent: Agent, taskType: TaskType, duration: number, target
   agent.taskType = taskType;
   agent.taskTimer = duration;
   agent.taskTargetId = targetId;
+  agent.taskCommitTicks = 0;
   agent.activity = getConciseTaskLabel(taskType);
+}
+
+// Indica si la tarea actual del aldeano sigue teniendo un objetivo válido al que perseguir.
+// Una parcela es alcanzable si está en la misma orilla del río que el aldeano, o si hay puente.
+function isFarmReachable(state: SimulationState, agent: Agent, farm: FarmPlot): boolean {
+  if (isBridgePassable(state)) return true;
+  return (farm.y < RIVER_TOP_Y) === (agent.y < RIVER_TOP_Y);
+}
+
+function isTaskStillPursuable(state: SimulationState, agent: Agent): boolean {
+  switch (agent.taskType) {
+    case 'gather_food':
+    case 'gather_wood':
+    case 'gather_stone':
+    case 'gather_copper':
+    case 'gather_iron':
+    case 'gather_gold':
+    case 'gather_silver': {
+      const target = state.resources.find((r) => r.id === agent.taskTargetId);
+      return Boolean(target && isResourceAccessibleForAgent(agent, target));
+    }
+    case 'farm_crops': {
+      const farm = state.farms.find((f) => f.id === agent.taskTargetId);
+      return Boolean(farm && isFarmReachable(state, agent, farm));
+    }
+    case 'fish_river':
+      return state.riverFishStock > 0 && !isLawActive(state, 'ban_fishing');
+    case 'build_house':
+    case 'upgrade_house':
+    case 'build_plaza':
+    case 'build_bridge':
+    case 'plant_farm':
+    case 'build_special':
+      return Boolean(agent.activeConstruction);
+    default:
+      return false;
+  }
+}
+
+// Necesidades críticas que deben interrumpir el compromiso de la tarea actual.
+function shouldInterruptTask(state: SimulationState, agent: Agent, isNight: boolean): boolean {
+  if (agent.jailedDays > 0) return true;
+  if (
+    state.fires.length > 0 &&
+    !agent.isChild &&
+    (agent.education >= 24 || agent.job === 'Guardián' || agent.job === 'Comisario' || agent.job === 'Constructor')
+  ) {
+    return true;
+  }
+  const house = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
+  if (
+    agent.hunger >= 58 &&
+    (agent.inv.food > 0 || agent.breadCount > 0 || agent.milkCount > 0 || (house ? house.storage.food > 0 : false))
+  ) {
+    return true;
+  }
+  if (canAgentRest(agent) && (isNight || agent.energy < 28 || (agent.isSick && agent.health < 55))) {
+    return true;
+  }
+  return false;
 }
 
 function isResourceAccessibleForAgent(agent: Agent, r: ResourceNode): boolean {
@@ -991,7 +1060,7 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
       setAgentTask(agent, 'fish_river', 30);
       return;
     }
-    const ripePlot = state.farms.find((f) => f.growth >= 80);
+    const ripePlot = state.farms.find((f) => isFarmReachable(state, agent, f) && f.growth >= 80);
     if (ripePlot) {
       setAgentTask(agent, 'farm_crops', 30, ripePlot.id);
       return;
@@ -1027,8 +1096,9 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
       setAgentTask(agent, 'tend_livestock', 30, livestock.id);
       return;
     }
-    if (state.farms.length > 0) {
-      const plot = state.farms.find((f) => f.growth >= 75) ?? state.farms[0];
+    const reachableFarms = state.farms.filter((f) => isFarmReachable(state, agent, f));
+    if (reachableFarms.length > 0) {
+      const plot = reachableFarms.find((f) => f.growth >= 75) ?? reachableFarms[0];
       setAgentTask(agent, 'farm_crops', 32, plot.id);
       return;
     }
@@ -1225,8 +1295,9 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     return;
   }
 
-  if (state.farms.length > 0) {
-    setAgentTask(agent, 'farm_crops', 28, state.farms[0].id);
+  const reachableFallbackFarm = state.farms.find((f) => isFarmReachable(state, agent, f));
+  if (reachableFallbackFarm) {
+    setAgentTask(agent, 'farm_crops', 28, reachableFallbackFarm.id);
     return;
   }
 
@@ -1710,10 +1781,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
   const totalElapsedGameMinutes = state.day * 1440 + state.minute;
   const lastRepMin = state.representativeLastActedMinute ?? 0;
   const aiCfg = ensureAIConfig(state);
-  const aiExternalActive =
-    (aiCfg.modality === 'cloud' ||
-      (aiCfg.modality === 'local_other' && aiCfg.status !== 'disabled') ||
-      (aiCfg.modality === 'ollama_qwen' && state.ollama.enabled && state.ollama.url.trim().length > 0));
+  const aiExternalActive = isExternalAIActive(aiCfg, state.ollama);
   if (totalElapsedGameMinutes - lastRepMin >= 60 || totalElapsedGameMinutes < lastRepMin) {
     state.representativeLastActedMinute = totalElapsedGameMinutes;
     runQwenRepresentativeAutonomousTurn(state);
@@ -1755,6 +1823,32 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
   const currentBridgeX = isBridgePassable(state) ? state.bridge!.x : null;
 
   for (const agent of state.agents) {
+    // Desatasco: si un aldeano no se mueve durante varios ticks (sin dormir ni estar ocioso a propósito),
+    // fuerza la re-evaluación de su tarea y lo empuja a un lugar despejado.
+    const prevPos = agentLastPositions.get(agent.id);
+    if (prevPos) {
+      const moved = Math.hypot(agent.x - prevPos.x, agent.y - prevPos.y) >= 1.5;
+      if (!moved && agent.taskType !== 'sleep' && agent.taskType !== 'idle') {
+        prevPos.stuckTicks += 1;
+      } else {
+        prevPos.stuckTicks = 0;
+      }
+      prevPos.x = agent.x;
+      prevPos.y = agent.y;
+      if (prevPos.stuckTicks >= 8) {
+        prevPos.stuckTicks = 0;
+        agent.taskTimer = 0;
+        agent.thought = 'No avanzo; buscaré otra tarea o camino.';
+        const spot = findNearestClearGroundSpot(state, agent.x, agent.y, 14, true);
+        if (Math.hypot(spot.x - agent.x, spot.y - agent.y) < 44) {
+          agent.x = spot.x;
+          agent.y = spot.y;
+        }
+      }
+    } else {
+      agentLastPositions.set(agent.id, { x: agent.x, y: agent.y, stuckTicks: 0 });
+    }
+
     const onLitRoad = isNearRoad(state.roads, agent.x, agent.y);
     const nightLightingShield = isNight && onLitRoad ? 0.6 : 1;
     const hungerRate =
@@ -1847,7 +1941,17 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       agent.taskTimer = 0;
     }
     if (agent.taskTimer <= 0) {
-      chooseNextTask(state, agent, isNight);
+      const commitTicks = agent.taskCommitTicks ?? 0;
+      if (
+        !shouldInterruptTask(state, agent, isNight) &&
+        isTaskStillPursuable(state, agent) &&
+        commitTicks < 6
+      ) {
+        agent.taskCommitTicks = commitTicks + 1;
+        agent.taskTimer = 28;
+      } else {
+        chooseNextTask(state, agent, isNight);
+      }
     }
 
     const roadBoost = onLitRoad ? 1.35 : 1;
@@ -2669,13 +2773,15 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
     const hasNearbyPet = state.animals.some(
       (an) => (an.type === 'cat' || an.type === 'dog') && Math.hypot(an.x - agent.x, an.y - agent.y) < 48
     );
+    const activeCrisisSeverity = (state.crisisMonitor?.activeCrises ?? []).reduce((s, c) => s + c.severity, 0);
     agent.happiness = computeAgentHappiness(
       agent,
       state.weather,
       state.policies,
       state.season,
       hasNearbyPet,
-      isNight && onLitRoad
+      isNight && onLitRoad,
+      activeCrisisSeverity
     );
     agent.emotion = deriveAgentEmotion(agent, state.weather);
     agent.importance = computeAgentImportance(agent);
@@ -2698,6 +2804,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
     const deadAgents = state.agents.filter((a) => deadSet.has(a.id));
     state.agents = state.agents.filter((a) => !deadSet.has(a.id));
     for (const d of deadAgents) {
+      agentLastPositions.delete(d.id);
       const cause = d.illness ? `por ${d.illness.name}` : `a los ${d.ageYears} años`;
       handleAgentDeath(state, d, cause, { skipRemoveFromAgents: true, skipPostSync: true });
       emitSimEvent(state, 'death', `${d.name} falleció ${cause}`, d.id);
@@ -2837,10 +2944,7 @@ export function renderWorld(
 
 export async function runOllamaRepresentativeGovernance(state: SimulationState): Promise<void> {
   const aiCfg = ensureAIConfig(state);
-  const canQueryExternal =
-    aiCfg.modality === 'cloud' ||
-    (aiCfg.modality === 'local_other' && aiCfg.status !== 'disabled') ||
-    (aiCfg.modality === 'ollama_qwen' && state.ollama.enabled && state.ollama.url.trim().length > 0);
+  const canQueryExternal = isExternalAIActive(aiCfg, state.ollama);
   if (!canQueryExternal || ollamaDecisionInFlight) return;
   const rep = ensureQwenControlledRepresentative(state);
   if (!rep) return;
@@ -2848,18 +2952,27 @@ export async function runOllamaRepresentativeGovernance(state: SimulationState):
   ollamaDecisionInFlight = true;
   try {
     const villageSummary = buildQwenVillageTelemetry(state);
-    const systemPrompt = `Sos ${rep.name}, el aldeano Representante de "Aldea IA".
+    const systemPrompt = `Sos ${rep.name}, el aldeano Representante de "Aldea IA" con poder de decisión real sobre la aldea.
 REGLA DE SEGURIDAD ESTRICTA (SANDBOX):
-- SOLO podés emitir acciones válidas sobre el mapa/aldea usando el esquema JSON. NUNCA intentes tocar archivos ni sistema.`;
+- SOLO podés emitir acciones válidas sobre el mapa/aldea usando el esquema JSON exacto. NUNCA toques archivos, código ni sistema.
+- Una acción malformada será descartada por el motor de simulación sin romper nada.`;
     const userPrompt = `Estado actual de la aldea: ${JSON.stringify(villageSummary)}.
-Decidí metas de corto, mediano y largo plazo del Representante para que la aldea crezca, construya casas, junte recursos, eduque y no se extinga.
+Decidí metas de corto, mediano y largo plazo y las acciones concretas para que la aldea crezca, construya, junte recursos, eduque y no se extinga.
 Respondé EXCLUSIVAMENTE un JSON válido:
 {
   "goal": "frase corta objetivo actual (máx 70 caracteres)",
   "mediumGoal": "objetivo mediano plazo (máx 80 caracteres)",
   "longGoal": "objetivo largo plazo (máx 80 caracteres)",
-  "actions": []
-}`;
+  "actions": [
+    { "type": "BUILD_HOUSES", "count": 2, "zone": "south" },
+    { "type": "ASSIGN_ACTIVE_JOBS", "preferredJob": "Constructor", "count": 3 },
+    { "type": "ADD_ROADS", "roadType": "dirt", "withLamp": false },
+    { "type": "ADD_VILLAGE_RESOURCES", "resource": "wood", "count": 20 },
+    { "type": "SET_POLICIES", "patch": { "farmingFocus": true } }
+  ]
+}
+Tipos de acción disponibles: BUILD_HOUSES, UPGRADE_HOUSES, BUILD_PLAZA, BUILD_BRIDGE, BUILD_SPECIAL, UPGRADE_SPECIAL, PLANT_CROPS, ADD_ROADS, ASSIGN_ACTIVE_JOBS, DIRECT_VILLAGER, ADD_VILLAGE_RESOURCES, GRANT_VILLAGER_ITEMS, SPAWN_ANIMAL, BOOST_EVOLUTION, SET_POLICIES, SET_WEATHER_BIOME, HEAL_VILLAGERS, TOGGLE_LAW, RELEASE_PRISONERS, ISSUE_BANK_LOANS, FORM_MENTORSHIPS, REPAIR_BUILDINGS, RUN_CARAVANS, GENERATE_ECONOMY, DECLARE_FESTIVAL, DIPLOMATIC_TRADE, MITIGATE_CRISIS, ELECT_REPRESENTATIVE, STYLE_VILLAGERS.
+Usá "actions": [] solo si no hace falta intervenir.`;
     const res = await queryAIProvider(aiCfg, { systemPrompt, userPrompt, jsonMode: true });
     if (!res.ok) return;
     const parsed = parseStructuredAIJson<{
@@ -2923,10 +3036,8 @@ export async function askQwenAssistant(
   const localResult = interpretQwenDirective(userPrompt, agentNames, state);
   const queryCheck = queryVillageData(state, userPrompt);
 
-  const shouldUseExternalAI =
-    aiCfg.modality === 'cloud' ||
-    (aiCfg.modality === 'local_other' && aiCfg.status !== 'disabled') ||
-    (aiCfg.modality === 'ollama_qwen' && state.ollama.enabled && state.ollama.url.trim().length > 0);
+  const shouldUseExternalAI = isExternalAIActive(aiCfg, state.ollama);
+  let externalError: string | null = null;
 
   if (shouldUseExternalAI) {
     try {
@@ -2972,24 +3083,18 @@ Responde EXCLUSIVAMENTE un JSON válido con:
 }
 Si es una pregunta de datos (ej. posibles trabajadores), usa los números exactos de posiblesTrabajadoresPorEdificio y retorna { "type": "REPORT_DATA", "answer": "..." }.`;
 
+      const dataHint = queryCheck.matched
+        ? `\n\nDatos que ya conocés para responder con precisión (usá estos números exactos): ${queryCheck.reply}`
+        : '';
       const aiRes = await queryAIProvider(aiCfg, {
         systemPrompt,
-        userPrompt: `Orden o pregunta del jugador al Representante: "${userPrompt}"`,
+        userPrompt: `Orden o pregunta del jugador al Representante: "${userPrompt}"${dataHint}`,
         jsonMode: true,
       });
 
       if (aiRes.ok) {
         const parsed = parseStructuredAIJson<{ reply?: unknown; actions?: unknown }>(aiRes.text);
         if (parsed && typeof parsed === 'object') {
-          if (queryCheck.matched) {
-            return {
-              reply: queryCheck.reply,
-              appliedRules: queryCheck.details,
-              source: aiRes.source,
-              providerLabel: aiRes.providerLabel,
-            };
-          }
-
           const sanitizedParsed = sanitizeQwenActions(parsed.actions);
           const sanitizedLocal = sanitizeQwenActions(localResult.actions);
 
@@ -3019,20 +3124,24 @@ Si es una pregunta de datos (ej. posibles trabajadores), usa los números exacto
           }
 
           const appliedRules = applyQwenActions(state, finalActions, spawnSettlers);
-          const safeReply = sanitizeQwenReply(parsed.reply, localResult.reply);
+          const aiReply = typeof parsed.reply === 'string' ? parsed.reply.trim() : '';
+          // Preferir la respuesta conversacional de la IA; si viene vacía, usar los datos locales.
+          const safeReply = sanitizeQwenReply(aiReply, queryCheck.matched ? queryCheck.reply : localResult.reply);
           if (rep) {
             rep.lastQwenDecision = `Representante (${aiRes.providerLabel}) respondió: ${safeReply.slice(0, 120)}`;
           }
           return {
-            reply: appliedRules.length > 0 ? safeReply : localResult.reply,
+            reply: safeReply,
             appliedRules,
             source: aiRes.source,
             providerLabel: aiRes.providerLabel,
           };
         }
+      } else {
+        externalError = aiRes.error ?? 'Sin respuesta del proveedor de IA';
       }
-    } catch {
-      // Fallback seguro al motor local si la IA externa falla
+    } catch (err) {
+      externalError = err instanceof Error ? err.message : 'Error de conexión con la IA';
     }
   }
 
@@ -3040,9 +3149,11 @@ Si es una pregunta de datos (ej. posibles trabajadores), usa los números exacto
   const fallbackLabel =
     aiCfg.modality === 'none'
       ? 'Motor Convencional'
-      : aiCfg.status === 'fallback'
-        ? 'Respaldo Local'
-        : 'Qwen 2.5';
+      : externalError
+        ? `Respaldo Local · ${externalError}`
+        : aiCfg.status === 'fallback'
+          ? 'Respaldo Local'
+          : 'Qwen 2.5';
 
   if (queryCheck.matched) {
     return {
@@ -3081,10 +3192,7 @@ export async function queryOllamaThoughtForAgent(
   eventContext: string
 ): Promise<void> {
   const aiCfg = ensureAIConfig(state);
-  const canQueryExternal =
-    aiCfg.modality === 'cloud' ||
-    (aiCfg.modality === 'local_other' && aiCfg.status !== 'disabled') ||
-    (aiCfg.modality === 'ollama_qwen' && state.ollama.enabled && state.ollama.url.trim().length > 0);
+  const canQueryExternal = isExternalAIActive(aiCfg, state.ollama);
   if (!canQueryExternal || ollamaDecisionInFlight) return;
   ollamaDecisionInFlight = true;
   try {

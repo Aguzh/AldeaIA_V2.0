@@ -24,7 +24,6 @@ import type {
   JobType,
   LogEntry,
   MaintenanceStatus,
-  PendingBabyName,
   PetitionEffectType,
   QwenAction,
   QwenPolicyState,
@@ -125,27 +124,27 @@ export {
   getSpecialBuildingRepairCost,
 };
 
-export const CANVAS_WIDTH = 1440;
-export const CANVAS_HEIGHT = 960;
-export const WORLD_CENTER_X = 720;
-export const WORLD_CENTER_Y = 480;
+export const CANVAS_WIDTH = 2880;
+export const CANVAS_HEIGHT = 1920;
+export const WORLD_CENTER_X = 1440;
+export const WORLD_CENTER_Y = 960;
 
 // Geografía del mapa: Bosque a la Izquierda, Montañas a la Derecha, Valle central + Río a la mitad
-export const FOREST_MAX_X = 330;
-export const MOUNTAIN_MIN_X = 1110;
+export const FOREST_MAX_X = 660;
+export const MOUNTAIN_MIN_X = 2220;
 
-// Río horizontal en la mitad del mapa que divide Zona Norte (y=26..424) y Zona Sur (y=532..928)
-export const RIVER_TOP_Y = 446;
-export const RIVER_BOTTOM_Y = 514;
-export const NORTH_LAND_MIN_Y = 26;
-export const NORTH_LAND_MAX_Y = 424;
-export const SAFE_LAND_MIN_Y = 532;
-export const NORTH_CENTER_Y = 220;
-export const SOUTH_CENTER_Y = 710;
-export const BRIDGE_X_MIN = 684;
-export const BRIDGE_X_MAX = 756;
-export const BRIDGE_CENTER_X = 720;
-export const BRIDGE_HALF_WIDTH = 36;
+// Río horizontal en la mitad del mapa que divide Zona Norte (y=52..848) y Zona Sur (y=1064..1856)
+export const RIVER_TOP_Y = 892;
+export const RIVER_BOTTOM_Y = 1028;
+export const NORTH_LAND_MIN_Y = 52;
+export const NORTH_LAND_MAX_Y = 848;
+export const SAFE_LAND_MIN_Y = 1064;
+export const NORTH_CENTER_Y = 440;
+export const SOUTH_CENTER_Y = 1420;
+export const BRIDGE_X_MIN = 1368;
+export const BRIDGE_X_MAX = 1512;
+export const BRIDGE_CENTER_X = 1440;
+export const BRIDGE_HALF_WIDTH = 72;
 export const ROAD_GRID_SIZE = 24;
 
 // Duraciones por velocidad
@@ -165,7 +164,7 @@ export const NIGHT_START_MINUTE = 1200;
 export const DAY_GAME_MINUTES = NIGHT_START_MINUTE - DAY_START_MINUTE; // 840
 export const NIGHT_GAME_MINUTES = 1440 - DAY_GAME_MINUTES; // 600
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 // Calendario: 30 días por estación, 120 días por año completo
 export const DAYS_PER_SEASON = 30;
@@ -482,6 +481,7 @@ export const ANIMAL_LABELS: Record<AnimalType, string> = {
   wildcat: 'Gato salvaje (Peligro)',
   bear: 'Oso pardo (Peligro)',
   fish: 'Pez de río',
+  bird: 'Pájaro',
   chicken: 'Gallina',
   cow: 'Vaca lechera',
   horse: 'Caballo (Transporte)',
@@ -716,7 +716,7 @@ export function computeEra(
   houses: House[],
   state?: Pick<
     SimulationState,
-    'farms' | 'specialBuildings' | 'plaza' | 'bridge' | 'roads' | 'agents' | 'discoveries' | 'day'
+    'farms' | 'specialBuildings' | 'plaza' | 'bridge' | 'roads' | 'agents' | 'discoveries' | 'day' | 'evolutionStats'
   >
 ): EraId {
   const houseCount = houses.length;
@@ -744,6 +744,7 @@ export function computeEra(
   const farmCount = state.farms.length;
   const roadCount = state.roads.length;
   const discCount = state.discoveries?.length ?? 0;
+  const naturalBirths = state.evolutionStats?.natural.births ?? 0;
 
   if (
     knowledge >= ERA_METADATA.civilization.minKnowledge &&
@@ -755,7 +756,8 @@ export function computeEra(
     state.bridge !== null &&
     roadCount >= 20 &&
     pop >= 18 &&
-    discCount >= 3
+    discCount >= 3 &&
+    naturalBirths >= 6
   ) {
     return 'civilization';
   }
@@ -767,7 +769,8 @@ export function computeEra(
     state.plaza !== null &&
     state.bridge !== null &&
     roadCount >= 12 &&
-    pop >= 14
+    pop >= 14 &&
+    naturalBirths >= 2
   ) {
     return 'iron';
   }
@@ -834,7 +837,8 @@ export function computeAgentHappiness(
   policy: QwenPolicyState,
   season: SeasonType = 'Primavera',
   hasNearbyPet = false,
-  isLitNight = false
+  isLitNight = false,
+  activeCrisisSeverity = 0
 ): number {
   let score = 62;
   score -= Math.max(0, agent.hunger - 30) * 0.45;
@@ -851,6 +855,7 @@ export function computeAgentHappiness(
   if (hasNearbyPet) score += 5;
   if (isLitNight) score += 4;
   if (weather === 'storm' || weather === 'thunderstorm' || weather === 'drought') score -= 8;
+  if (activeCrisisSeverity > 0) score -= Math.min(22, Math.round(activeCrisisSeverity / 6));
   if (season === 'Invierno' && agent.houseId === null) score -= 9;
   if (policy.moodDirective === 'optimistic') score += 12;
   if (policy.moodDirective === 'disciplined') score += 3;
@@ -3488,8 +3493,8 @@ export function spawnFire(
 ): FireHazard {
   const fire: FireHazard = {
     id: state.nextId++,
-    x: clamp(x, 28, CANVAS_WIDTH - 28),
-    y: clamp(y, NORTH_LAND_MIN_Y + 8, CANVAS_HEIGHT - 28),
+    x: clamp(x, 56, CANVAS_WIDTH - 56),
+    y: clamp(y, NORTH_LAND_MIN_Y + 16, CANVAS_HEIGHT - 56),
     intensity: 100,
     targetKind,
     targetId,
@@ -3533,7 +3538,7 @@ export function triggerLightningStorm(state: SimulationState): FireHazard | null
   const picked =
     targets.length > 0
       ? targets[Math.floor(Math.random() * targets.length)]
-      : { x: 160 + Math.random() * 140, y: SAFE_LAND_MIN_Y + 120, kind: 'forest' as const };
+      : { x: 320 + Math.random() * 280, y: SAFE_LAND_MIN_Y + 240, kind: 'forest' as const };
   return spawnFire(state, picked.x, picked.y, 'Rayo de tormenta eléctrica', picked.kind, picked.id);
 }
 
@@ -3815,12 +3820,12 @@ function doesGraveyardOverlapStructures(
 }
 
 export function ensureGraveyardZone(state: SimulationState): GraveyardZone {
-  const defaultW = 120;
-  const defaultH = 92;
+  const defaultW = 240;
+  const defaultH = 184;
   if (!state.graveyard || typeof state.graveyard !== 'object') {
     state.graveyard = {
-      x: 985,
-      y: 552,
+      x: 1970,
+      y: 1104,
       width: defaultW,
       height: defaultH,
       graves: [],
@@ -3836,13 +3841,13 @@ export function ensureGraveyardZone(state: SimulationState): GraveyardZone {
     doesGraveyardOverlapStructures(state, gy.x, gy.y, gy.width, gy.height, 8)
   ) {
     const candidates: Array<{ x: number; y: number }> = [
-      { x: 985, y: 552 },
-      { x: 975, y: 702 },
-      { x: 965, y: 268 },
-      { x: 825, y: 268 },
-      { x: 645, y: 268 },
-      { x: 435, y: 702 },
-      { x: 435, y: 268 },
+      { x: 1970, y: 1104 },
+      { x: 1950, y: 1404 },
+      { x: 1930, y: 536 },
+      { x: 1650, y: 536 },
+      { x: 1290, y: 536 },
+      { x: 870, y: 1404 },
+      { x: 870, y: 536 },
     ];
     for (const c of candidates) {
       if (!doesGraveyardOverlapStructures(state, c.x, c.y, gy.width, gy.height, 10)) {
@@ -4623,8 +4628,8 @@ function getSettlementAnchor(
     return { x: clamp(sx, FOREST_MAX_X + 60, MOUNTAIN_MIN_X - 60), y: sy };
   }
   return {
-    x: WORLD_CENTER_X + (Math.random() - 0.5) * 220,
-    y: zone === 'north' ? NORTH_CENTER_Y + (Math.random() - 0.5) * 80 : SOUTH_CENTER_Y + (Math.random() - 0.5) * 120,
+    x: WORLD_CENTER_X + (Math.random() - 0.5) * 440,
+    y: zone === 'north' ? NORTH_CENTER_Y + (Math.random() - 0.5) * 160 : SOUTH_CENTER_Y + (Math.random() - 0.5) * 240,
   };
 }
 
@@ -4995,7 +5000,7 @@ export function chooseQwenBuildSpot(
       }
     }
     return {
-      x: Math.round(clamp(420 + Math.random() * 580, FOREST_MAX_X + 30, MOUNTAIN_MIN_X - 30)),
+      x: Math.round(clamp(840 + Math.random() * 1160, FOREST_MAX_X + 60, MOUNTAIN_MIN_X - 60)),
       y: NORTH_CENTER_Y,
     };
   }
@@ -5065,7 +5070,7 @@ export function createBridge(
   if (state.bridge) return state.bridge;
   const anchor = getSettlementAnchor(state, 'south', preferredX);
   const chosenX = Math.round(
-    clamp(preferredX ?? anchor.x + (Math.random() - 0.5) * 140, FOREST_MAX_X + 60, MOUNTAIN_MIN_X - 60)
+    clamp(preferredX ?? anchor.x + (Math.random() - 0.5) * 280, FOREST_MAX_X + 120, MOUNTAIN_MIN_X - 120)
   );
   const bridge = {
     x: chosenX,
@@ -5094,7 +5099,7 @@ export function deleteBridge(state: SimulationState): boolean {
   const bx = state.bridge.x;
   state.bridge = null;
   state.roads = state.roads.filter(
-    (r) => !(r.y >= RIVER_TOP_Y - 8 && r.y <= RIVER_BOTTOM_Y + 8 && Math.abs(r.x - bx) <= BRIDGE_HALF_WIDTH + 6)
+    (r) => !(r.y >= RIVER_TOP_Y - 16 && r.y <= RIVER_BOTTOM_Y + 16 && Math.abs(r.x - bx) <= BRIDGE_HALF_WIDTH + 12)
   );
   if (state.selectedEntity?.kind === 'bridge') state.selectedEntity = null;
   addLog(state, 'Demoliste el Puente fluvial. La Zona Norte quedó aislada por el río.', 'rose');
@@ -6376,7 +6381,7 @@ export function createAnimal(
   }
 
   const fishVariant = isFish ? variant ?? FISH_VARIANTS[id % FISH_VARIANTS.length] : undefined;
-  const maxHp = type === 'bear' ? 120 : type === 'wildcat' ? 65 : type === 'horse' ? 80 : 50;
+  const maxHp = type === 'bear' ? 120 : type === 'wildcat' ? 65 : type === 'horse' ? 80 : type === 'bird' ? 12 : 50;
 
   const animal: Animal = {
     id,
@@ -7234,17 +7239,24 @@ export function interpretQwenDirective(
         : wantsMoreChildren && q.includes('tengan')
           ? 0
           : 2;
+    const spawnNameMatch = qRaw.match(
+      /\b(?:llamad[oa]|nombrad[oa]|de\s+nombre|con\s+nombre|nombre)\s+["'«]?([a-záéíóúüñ]{2,24})["'»]?/i
+    );
+    const spawnName = spawnNameMatch
+      ? spawnNameMatch[1].charAt(0).toUpperCase() + spawnNameMatch[1].slice(1)
+      : undefined;
     actions.push({
       type: 'ALLOW_MORE_VILLAGERS',
       spawnCount,
       encouragePregnancies: wantsMoreChildren,
+      name: spawnName,
     });
     summaryParts.push(
       wantsMoreChildren
         ? spawnCount > 0
-          ? `impulso a la natalidad (+${spawnCount} colonos)`
+          ? `impulso a la natalidad (+${spawnCount} colonos${spawnName ? `, ${spawnName}` : ''})`
           : 'impulso natural a la natalidad (embarazos y familias en la aldea)'
-        : `expansión poblacional (+${spawnCount} colonos)`
+        : `expansión poblacional (+${spawnCount} colonos${spawnName ? `, ${spawnName}` : ''})`
     );
   }
 
@@ -7644,6 +7656,7 @@ export function sanitizeQwenActions(rawActions: unknown): QwenAction[] {
           type: 'ALLOW_MORE_VILLAGERS',
           spawnCount: hasSpawn ? safeFiniteInt(raw.spawnCount, 0, 0, 6) : 0,
           encouragePregnancies: typeof raw.encouragePregnancies === 'boolean' ? raw.encouragePregnancies : true,
+          name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 24) : undefined,
         });
         break;
       }
@@ -7894,7 +7907,7 @@ export function sanitizeQwenActions(rawActions: unknown): QwenAction[] {
 export function applyQwenActions(
   state: SimulationState,
   actions: QwenAction[],
-  spawnSettlerFn?: (state: SimulationState, count: number) => number
+  spawnSettlerFn?: (state: SimulationState, count: number, name?: string) => number
 ): string[] {
   const executed: string[] = [];
   const builtInBatch = new Set<SpecialBuildingType>();
@@ -8169,7 +8182,7 @@ export function applyQwenActions(
             ? clamp(Math.round(action.spawnCount), 0, 6)
             : 0;
         if (spawnSettlerFn && safeSpawnCount > 0) {
-          spawned = spawnSettlerFn(state, safeSpawnCount);
+          spawned = spawnSettlerFn(state, safeSpawnCount, action.name);
         }
         if (shouldBuildHouse(state)) {
           const builder = findConstructor();
@@ -8249,7 +8262,7 @@ export function applyQwenActions(
         }
 
         if (spawned > 0) {
-          executed.push(`Natalidad abierta · +${spawned} nuevo(s) aldeano(s)`);
+          executed.push(`Natalidad abierta · +${spawned} nuevo(s) aldeano(s)${action.name ? ` (${action.name})` : ''}`);
         } else if (newPregnancies > 0) {
           executed.push(`Natalidad abierta · ${newPregnancies} embarazo(s) de ${PREGNANCY_DAYS} días iniciados`);
         } else {
@@ -9178,6 +9191,54 @@ export function planBestConstructionProject(
  * Actualiza partidas guardadas de versiones anteriores o aldeas estancadas/al borde
  * de la extinción sin obligar al usuario a pulsar "Reiniciar".
  */
+function scaleEntityCoordinates(state: SimulationState, factor: number): void {
+  for (const a of state.agents) {
+    a.x *= factor;
+    a.y *= factor;
+  }
+  for (const h of state.houses) {
+    h.x *= factor;
+    h.y *= factor;
+  }
+  for (const b of state.specialBuildings) {
+    b.x *= factor;
+    b.y *= factor;
+  }
+  for (const f of state.farms) {
+    f.x *= factor;
+    f.y *= factor;
+  }
+  for (const r of state.roads) {
+    r.x *= factor;
+    r.y *= factor;
+  }
+  for (const n of state.resources) {
+    n.x *= factor;
+    n.y *= factor;
+  }
+  for (const an of state.animals) {
+    an.x *= factor;
+    an.y *= factor;
+  }
+  for (const fire of state.fires) {
+    fire.x *= factor;
+    fire.y *= factor;
+  }
+  if (state.plaza) {
+    state.plaza.x *= factor;
+    state.plaza.y *= factor;
+  }
+  if (state.bridge) {
+    state.bridge.x *= factor;
+  }
+  if (state.graveyard) {
+    state.graveyard.x *= factor;
+    state.graveyard.y *= factor;
+    state.graveyard.width *= factor;
+    state.graveyard.height *= factor;
+  }
+}
+
 export function migrateAndRecoverVillageState(state: SimulationState): {
   migrated: boolean;
   rescued: boolean;
@@ -9200,6 +9261,13 @@ export function migrateAndRecoverVillageState(state: SimulationState): {
     notes.push('Políticas de progreso continuo activadas en partida heredada.');
   } else {
     state.schemaVersion = CURRENT_SCHEMA_VERSION;
+  }
+
+  // v3 -> v4: el mapa creció de 1440×960 a 2880×1920; reubicar coordenadas proporcionalmente.
+  if (prevVersion < 4) {
+    scaleEntityCoordinates(state, 2);
+    notes.push('Mapa ampliado al doble: coordenadas de la aldea reubicadas proporcionalmente.');
+    migrated = true;
   }
 
   // Limpiar obras trabadas de versiones viejas o constructores que cambiaron de oficio

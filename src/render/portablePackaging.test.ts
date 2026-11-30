@@ -4,8 +4,12 @@ import assert from 'node:assert/strict';
 process.env.ALDEA_NO_LISTEN = '1';
 
 const {
+  AI_USER_AGENT,
+  buildCloudHeaders,
   buildStandalonePackageJson,
   buildWindowsLauncher,
+  CLOUD_AI_BASE_URLS,
+  CLOUD_AI_PROVIDER_LABELS,
   collectPublicAssets,
 } = await import('../../server');
 import { getSpriteSourceUrl, resetSpriteLoaderCachesForTest } from './spriteLoader';
@@ -17,6 +21,13 @@ test('collectInlineSpritesMap incrusta las 6 hojas de sprites con data URI valid
     assert.ok(typeof map[key] === 'string' && map[key].startsWith('data:image/'), `Falta sprite inline ${key}`);
     assert.ok(map[key].includes(';base64,'), `Sprite ${key} debe estar codificado en base64`);
   }
+});
+
+test('wildlife-birds.png queda registrado como sprite de pájaros y se embebe en el portable', () => {
+  assert.equal(PORTABLE_SPRITE_FILES.birds, 'wildlife-birds.png');
+  const map = collectInlineSpritesMap(process.cwd()) as Record<string, string>;
+  assert.ok(map.birds?.startsWith('data:image/'), 'El sprite de pájaros debe embeberse como data URI');
+  assert.ok(map.birds?.includes(';base64,'), 'El sprite de pájaros debe ir en base64');
 });
 
 test('generatePortableHtml incluye __ALDEA_INLINE_SPRITES__ y funciona sin red', async () => {
@@ -67,4 +78,15 @@ test('collectPublicAssets y buildStandalonePackageJson y INICIAR_WINDOWS.bat que
   assert.ok(!bat.includes('start "" http://localhost:3000'), 'No debe anidar comillas vacias dentro de cmd /c');
   assert.ok(bat.includes('timeout /t 3 /nobreak >nul && start http://localhost:3000'));
   assert.ok(bat.includes('call npm run dev'));
+});
+
+test('buildCloudHeaders incluye User-Agent, Accept y Content-Type estándar para evitar bloqueos WAF', () => {
+  const headers = buildCloudHeaders('sk-123');
+  assert.equal(headers['User-Agent'], 'Mozilla/5.0 (compatible; AldeaIA/2.0)');
+  assert.equal(headers.Accept, 'application/json');
+  assert.equal(headers['Content-Type'], 'application/json');
+  assert.equal(headers.Authorization, 'Bearer sk-123');
+  assert.equal(AI_USER_AGENT, 'Mozilla/5.0 (compatible; AldeaIA/2.0)');
+  assert.equal(CLOUD_AI_BASE_URLS.deepseek, 'https://api.deepseek.com/v1');
+  assert.equal(CLOUD_AI_PROVIDER_LABELS.openrouter, 'OpenRouter');
 });

@@ -8,9 +8,10 @@ import type {
 } from '../types/simulation';
 import {
   DEFAULT_CLOUD_MODELS,
+  DEFAULT_LOCAL_MODEL,
   DEFAULT_LOCAL_OLLAMA_URL,
-  DEFAULT_LOCAL_QWEN_MODEL,
   DEFAULT_OPENAI_LOCAL_URL,
+  listLocalModels,
 } from '../simulation/aiProviders';
 
 interface OllamaModalProps {
@@ -24,6 +25,9 @@ interface CloudStatus {
   geminiConfigured: boolean;
   openaiConfigured: boolean;
   anthropicConfigured: boolean;
+  deepseekConfigured: boolean;
+  groqConfigured: boolean;
+  openrouterConfigured: boolean;
   customConfigured: boolean;
 }
 
@@ -31,7 +35,7 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
   const [modality, setModality] = useState<AIModality>(aiConfig.modality);
   const [localProtocol, setLocalProtocol] = useState<LocalAIProtocol>(aiConfig.localProtocol);
   const [localUrl, setLocalUrl] = useState(aiConfig.localUrl || config.url || DEFAULT_LOCAL_OLLAMA_URL);
-  const [localModel, setLocalModel] = useState(aiConfig.localModel || config.model || DEFAULT_LOCAL_QWEN_MODEL);
+  const [localModel, setLocalModel] = useState(aiConfig.localModel || config.model || DEFAULT_LOCAL_MODEL);
   const [localEnabled, setLocalEnabled] = useState(
     aiConfig.modality === 'ollama_qwen' || aiConfig.modality === 'local_other'
       ? aiConfig.status !== 'disabled' && (config.enabled || aiConfig.modality === 'local_other')
@@ -51,6 +55,8 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
   const [cloudStatus, setCloudStatus] = useState<CloudStatus | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [detectedModels, setDetectedModels] = useState<string[]>([]);
+  const [detectingModels, setDetectingModels] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -78,6 +84,30 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
       setLocalUrl(DEFAULT_OPENAI_LOCAL_URL);
     } else if (nextProto === 'ollama' && localUrl.includes('1234')) {
       setLocalUrl(DEFAULT_LOCAL_OLLAMA_URL);
+    }
+    setDetectedModels([]);
+  }
+
+  async function handleDetectModels() {
+    setDetectingModels(true);
+    setTestResult(null);
+    try {
+      const res = await listLocalModels({ localProtocol, localUrl });
+      if (res.ok) {
+        setDetectedModels(res.models);
+        if (res.models.length > 0) {
+          setTestResult({ ok: true, msg: `Se detectaron ${res.models.length} modelo(s) instalados.` });
+          if (!localModel.trim()) setLocalModel(res.models[0]);
+        } else {
+          setTestResult({ ok: false, msg: 'No se detectaron modelos en el endpoint.' });
+        }
+      } else {
+        setTestResult({ ok: false, msg: res.error ?? 'No se pudo listar modelos locales.' });
+      }
+    } catch (err) {
+      setTestResult({ ok: false, msg: err instanceof Error ? err.message : 'Error listando modelos.' });
+    } finally {
+      setDetectingModels(false);
     }
   }
 
@@ -139,7 +169,7 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
 
       const targetUrl =
         localUrl.trim() || (localProtocol === 'openai_compatible' ? DEFAULT_OPENAI_LOCAL_URL : DEFAULT_LOCAL_OLLAMA_URL);
-      const modelName = localModel.trim() || DEFAULT_LOCAL_QWEN_MODEL;
+      const modelName = localModel.trim() || DEFAULT_LOCAL_MODEL;
       const body =
         localProtocol === 'openai_compatible'
           ? {
@@ -185,7 +215,7 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
 
     const cleanUrl =
       localUrl.trim() || (localProtocol === 'openai_compatible' ? DEFAULT_OPENAI_LOCAL_URL : DEFAULT_LOCAL_OLLAMA_URL);
-    const cleanModel = localModel.trim() || DEFAULT_LOCAL_QWEN_MODEL;
+    const cleanModel = localModel.trim() || DEFAULT_LOCAL_MODEL;
 
     const nextStatus: AIProviderConfig['status'] =
       modality === 'none'
@@ -205,7 +235,7 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
       cloudModel: cloudModel.trim() || DEFAULT_CLOUD_MODELS[cloudProvider],
       cloudEndpoint: cloudEndpoint.trim(),
       temperature: Math.max(0, Math.min(1.5, temperature)),
-      timeoutMs: Math.max(2000, Math.min(30000, timeoutMs)),
+      timeoutMs: Math.max(2000, Math.min(60000, timeoutMs)),
       maxRetries: Math.max(0, Math.min(3, maxRetries)),
       autoFallback,
       status: nextStatus,
@@ -247,7 +277,7 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5" role="tablist" aria-label="Modalidad de IA">
           {(
             [
-              { id: 'ollama_qwen', label: 'A: Qwen 2.5' },
+              { id: 'ollama_qwen', label: 'A: Ollama Local' },
               { id: 'local_other', label: 'B: Otra Local' },
               { id: 'cloud', label: 'C: IA Nube' },
               { id: 'none', label: 'D: Sin IA' },
@@ -277,7 +307,7 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
         {modality === 'ollama_qwen' && (
           <div className="bg-[#0b1120] border border-slate-800 rounded-lg p-3 flex flex-col gap-2.5 text-xs">
             <p className="text-slate-300 leading-snug">
-              Soporte prioritario para <code className="font-mono text-emerald-300">qwen2.5:3b</code> en Ollama local. Si Ollama está apagado, las reglas integradas garantizan continuidad total.
+              Cualquier modelo instalado en Ollama (Llama, Mistral, Gemma, Qwen, …). Si Ollama está apagado, las reglas integradas garantizan continuidad total.
             </p>
             <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
               <input
@@ -286,7 +316,7 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
                 onChange={(e) => setLocalEnabled(e.target.checked)}
                 className="rounded border-slate-600 bg-[#111827] text-emerald-500"
               />
-              <span>Activar peticiones en vivo a Qwen 2.5 (Ollama)</span>
+              <span>Activar peticiones en vivo a Ollama</span>
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="flex flex-col gap-1 text-slate-300">
@@ -302,12 +332,27 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
                 <span>Modelo</span>
                 <input
                   type="text"
+                  list="local-model-list"
                   value={localModel}
                   onChange={(e) => setLocalModel(e.target.value)}
+                  placeholder="llama3.2:3b"
                   className="bg-[#111827] border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-100 font-mono"
                 />
+                <datalist id="local-model-list">
+                  {detectedModels.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
               </label>
             </div>
+            <button
+              type="button"
+              onClick={() => void handleDetectModels()}
+              disabled={detectingModels}
+              className="self-start px-2.5 py-1.5 rounded bg-[#111827] border border-slate-700 hover:bg-slate-800 disabled:opacity-50 text-slate-200 text-[11px] font-medium"
+            >
+              {detectingModels ? 'Detectando modelos…' : 'Detectar modelos instalados'}
+            </button>
           </div>
         )}
 
@@ -356,13 +401,27 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
                 <span>ID del modelo local</span>
                 <input
                   type="text"
+                  list="local-model-list-other"
                   value={localModel}
                   onChange={(e) => setLocalModel(e.target.value)}
                   placeholder="llama3.2:3b"
                   className="bg-[#111827] border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-100 font-mono"
                 />
+                <datalist id="local-model-list-other">
+                  {detectedModels.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
               </label>
             </div>
+            <button
+              type="button"
+              onClick={() => void handleDetectModels()}
+              disabled={detectingModels}
+              className="self-start px-2.5 py-1.5 rounded bg-[#111827] border border-slate-700 hover:bg-slate-800 disabled:opacity-50 text-slate-200 text-[11px] font-medium"
+            >
+              {detectingModels ? 'Detectando modelos…' : 'Detectar modelos instalados'}
+            </button>
           </div>
         )}
 
@@ -374,6 +433,9 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
                   { id: 'gemini', label: 'Gemini' },
                   { id: 'openai', label: 'OpenAI' },
                   { id: 'anthropic', label: 'Claude' },
+                  { id: 'deepseek', label: 'DeepSeek' },
+                  { id: 'groq', label: 'Groq' },
+                  { id: 'openrouter', label: 'OpenRouter' },
                   { id: 'custom_openai', label: 'HTTPS Custom' },
                 ] as const
               ).map((cp) => (
@@ -456,7 +518,7 @@ export function OllamaModal({ config, aiConfig, onSave, onClose }: OllamaModalPr
             <input
               type="number"
               min={2000}
-              max={30000}
+              max={60000}
               step={500}
               value={timeoutMs}
               onChange={(e) => setTimeoutMs(Number(e.target.value))}

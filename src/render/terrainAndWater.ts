@@ -14,7 +14,6 @@ import type {
   Animal,
   BiomeType,
   BridgeStructure,
-  DistrictZone,
   EraId,
   RoadTile,
   SelectedEntity,
@@ -323,20 +322,18 @@ export function drawBiomeTerrain(
     }
   }
 
-  // Suelo del bosque al oeste con sombra de dosel continua y lindero escalonado orgánico
-  ctx.fillStyle = isWinter ? 'rgba(30, 58, 52, 0.36)' : isAutumn ? 'rgba(72, 46, 16, 0.28)' : 'rgba(12, 46, 20, 0.32)';
-  ctx.fillRect(0, 0, FOREST_MAX_X - 22, CANVAS_HEIGHT);
-  ctx.fillStyle = isWinter ? 'rgba(15, 38, 34, 0.24)' : 'rgba(8, 30, 14, 0.22)';
-  ctx.fillRect(0, 0, Math.round(FOREST_MAX_X * 0.64), CANVAS_HEIGHT);
-  for (let y = 0; y < CANVAS_HEIGHT; y += 16) {
-    const stepEdge = (tileHash(FOREST_MAX_X, y) % 26) + 8;
-    ctx.fillStyle = isWinter ? 'rgba(30, 58, 52, 0.34)' : isAutumn ? 'rgba(72, 46, 16, 0.26)' : 'rgba(12, 46, 20, 0.30)';
-    ctx.fillRect(FOREST_MAX_X - 22, y, stepEdge, 16);
-    ctx.fillStyle = isWinter ? 'rgba(93, 124, 135, 0.42)' : isAutumn ? 'rgba(115, 83, 33, 0.42)' : 'rgba(36, 82, 34, 0.42)';
-    ctx.fillRect(FOREST_MAX_X - 22 + stepEdge, y + 2, 10, 12);
+  // Tinte del dosel del bosque al oeste con borde irregular (transición orgánica, sin línea demarcatoria)
+  if (!isWinter) {
+    const canopy = isAutumn ? 'rgba(72, 46, 16, 0.26)' : 'rgba(12, 46, 20, 0.26)';
+    for (let y = 0; y < CANVAS_HEIGHT; y += 8) {
+      const jitter = (tileHash(FOREST_MAX_X, y) % 26) - 12;
+      const canopyW = Math.max(70, FOREST_MAX_X - 18 + jitter);
+      ctx.fillStyle = canopy;
+      ctx.fillRect(0, y, canopyW, 8);
+    }
   }
 
-  // Plataforma rocosa de cordillera al este con falda escarpada escalonada (evitando el cauce del río)
+  // Plataforma rocosa de cordillera al este (evitando el cauce del río), sin falda demarcatoria
   const drawRockyBand = (topY: number, height: number) => {
     if (height <= 0) return;
     ctx.fillStyle = isWinter ? '#5b6c80' : '#475569';
@@ -345,20 +342,6 @@ export function drawBiomeTerrain(
     ctx.fillRect(MOUNTAIN_MIN_X + 44, topY, CANVAS_WIDTH - (MOUNTAIN_MIN_X + 44), height);
 
     for (let ry = topY; ry < topY + height - 8; ry += 16) {
-      const hEdge = tileHash(MOUNTAIN_MIN_X, ry);
-      const stepOut = (hEdge % 30) - 12; // varia entre MOUNTAIN_MIN_X - 12 y + 18
-      const startX = MOUNTAIN_MIN_X + stepOut;
-      ctx.fillStyle = isWinter ? '#64748b' : '#526071';
-      ctx.fillRect(startX, ry, MOUNTAIN_MIN_X + 22 - startX, 16);
-      ctx.fillStyle = isWinter ? '#94a3b8' : '#64748b';
-      ctx.fillRect(startX - 5, ry + 3, 7, 8);
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(startX - 3, ry + 11, 5, 2);
-      // Gravilla y piedritas de transición sobre el pasto al oeste
-      ctx.fillStyle = isWinter ? 'rgba(148, 163, 184, 0.55)' : 'rgba(100, 116, 139, 0.58)';
-      ctx.fillRect(startX - 12 - (hEdge % 8), ry + 6, 4, 3);
-      ctx.fillRect(startX - 18 - (hEdge % 6), ry + 12, 3, 2);
-
       for (let rx = MOUNTAIN_MIN_X + 16; rx < CANVAS_WIDTH - 14; rx += 32) {
         const h = tileHash(rx, ry);
         if (h % 2 === 0) {
@@ -585,53 +568,6 @@ export function drawRoads(ctx: CanvasRenderingContext2D, roads: RoadTile[]): voi
         ctx.fillRect(rx + 7, ry - 13, 3, 2);
       }
     }
-  }
-}
-
-const DISTRICT_ACCENTS: Record<DistrictZone['kind'], string> = {
-  residencial: '#38bdf8',
-  comercial: '#f59e0b',
-  industrial: '#fb923c',
-  agricola: '#4ade80',
-  civico: '#c084fc',
-};
-
-export function drawDistrictMarkers(
-  ctx: CanvasRenderingContext2D,
-  districts: DistrictZone[]
-): void {
-  if (!districts || districts.length === 0) return;
-  for (const d of districts) {
-    const cx = Math.round(d.x);
-    const cy = Math.round(d.y);
-    const rad = Math.round(d.radius);
-    const accent = DISTRICT_ACCENTS[d.kind];
-    const left = cx - rad;
-    const top = cy - Math.round(rad * 0.72);
-    const right = cx + rad;
-    const bottom = cy + Math.round(rad * 0.72);
-
-    ctx.fillStyle = accent;
-    ctx.fillRect(left, top, 10, 2);
-    ctx.fillRect(left, top, 2, 10);
-    ctx.fillRect(right - 10, top, 10, 2);
-    ctx.fillRect(right - 2, top, 2, 10);
-    ctx.fillRect(left, bottom - 2, 10, 2);
-    ctx.fillRect(left, bottom - 10, 2, 10);
-    ctx.fillRect(right - 10, bottom - 2, 10, 2);
-    ctx.fillRect(right - 2, bottom - 10, 2, 10);
-
-    const tagW = Math.min(106, Math.max(66, d.label.length * 5 + 10));
-    const tagX = Math.round(cx - tagW / 2);
-    const tagY = Math.round(top - 5);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
-    ctx.fillRect(tagX, tagY, tagW, 9);
-    ctx.fillStyle = accent;
-    ctx.fillRect(tagX, tagY, 2, 9);
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
-    ctx.font = 'bold 6px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(d.label.toUpperCase(), cx + 1, tagY + 7);
   }
 }
 

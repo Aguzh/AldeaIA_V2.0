@@ -554,6 +554,8 @@ const lastAdultPos = new Map<
 >();
 
 function getAgentFacing(agent: Agent): { moving: boolean; dx: number; dy: number } {
+  // Acota la caché por agente: las entradas de aldeanos fallecidos nunca se reutilizan.
+  if (lastAdultPos.size > 1000) lastAdultPos.clear();
   const prev = lastAdultPos.get(agent.id);
   if (!prev) {
     lastAdultPos.set(agent.id, {
@@ -583,11 +585,6 @@ function getAgentFacing(agent: Agent): { moving: boolean; dx: number; dy: number
   return { moving: prev.moving, dx: prev.dx, dy: prev.dy };
 }
 
-function getAgentFacingCheckAnchor() {
-  return null;
-}
-void getAgentFacingCheckAnchor;
-
 /**
  * Renderizado pixel-art 16-bit para aldeanos adultos y ancianos usando villagers-adults.png,
  * villagers-variety.jpg, villagers-men-variety.jpg, villagers-women-variety.jpg y
@@ -597,7 +594,8 @@ export function drawAdultVillager(
   ctx: CanvasRenderingContext2D,
   agent: Agent,
   selectedId: number | null,
-  animPhase: number
+  animPhase: number,
+  shadow?: { dx: number; dy: number; alpha: number }
 ): void {
   ctx.imageSmoothingEnabled = false;
   const x = Math.round(agent.x);
@@ -611,9 +609,14 @@ export function drawAdultVillager(
   ctx.save();
   ctx.translate(x, y);
 
-  // Sombra proyectada en píxeles
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
-  ctx.fillRect(-6, 10, 12, 3);
+  // Sombra proyectada en píxeles: dos capas para suavizar el borde y sigue la posición del sol.
+  const shDx = Math.round(shadow?.dx ?? 0);
+  const shDy = Math.round(Math.min(4, shadow?.dy ?? 0));
+  const shAlpha = shadow?.alpha ?? 0.34;
+  ctx.fillStyle = `rgba(15, 23, 42, ${(shAlpha * 0.5).toFixed(2)})`;
+  ctx.fillRect(-7 + shDx, 11 + shDy, 14, 3);
+  ctx.fillStyle = `rgba(15, 23, 42, ${shAlpha.toFixed(2)})`;
+  ctx.fillRect(-5 + shDx, 11 + shDy, 10, 2);
 
   const visual = selectAdultSpriteVisual(agent);
   const motion = getAgentFacing(agent);

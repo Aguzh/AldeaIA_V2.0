@@ -9,6 +9,14 @@ const WILDLIFE_SPRITES: Partial<Record<Animal['type'], { rect: SpriteRect; dw: n
   wildcat: { rect: { sx: 235, sy: 209, sw: 180, sh: 129 }, dw: 24, dh: 17 },
 };
 
+// Tres variantes de pájaro en wildlife-birds.png (fila horizontal, 1408×768).
+// Coordenadas estimadas: cada pájaro ocupa ~1/3 del ancho.
+const BIRD_SPRITES: readonly SpriteRect[] = [
+  { sx: 30, sy: 40, sw: 380, sh: 620 },
+  { sx: 514, sy: 40, sw: 380, sh: 620 },
+  { sx: 998, sy: 40, sw: 380, sh: 620 },
+];
+
 const DOG_SPRITES = {
   front: { sx: 71, sy: 28, sw: 90, sh: 176 },
   sit: { sx: 300, sy: 25, sw: 90, sh: 180 },
@@ -74,6 +82,19 @@ function resolveExtraAnimalSprite(
   const isVertical = moving && Math.abs(animal.vy) > Math.abs(animal.vx) * 1.15;
   const isUp = isVertical && animal.vy < 0;
   const stride = Math.floor(animal.walkFrame) % 2 === 1;
+
+  if (animal.type === 'bird') {
+    const rect = BIRD_SPRITES[Math.abs(animal.id) % BIRD_SPRITES.length];
+    const sprite = getCutoutSprite('birds', rect.sx, rect.sy, rect.sw, rect.sh, {
+      mode: 'flood',
+      tolerance: 30,
+      autoCornerBg: true,
+    });
+    if (!sprite) return null;
+    const dh = 14;
+    const dw = Math.round((rect.sw / rect.sh) * dh);
+    return { sprite, dw, dh, flipX: dir < 0 };
+  }
 
   if (animal.type === 'dog') {
     let rect: SpriteRect;
@@ -464,6 +485,28 @@ export function drawWildlifeUnit(
         ctx.fillRect(2, 3 - step, 2, 2);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(6, -2, 1, 1);
+        break;
+      }
+      case 'bird': {
+        const hop = Math.round(Math.sin(animal.walkFrame * 1.6) * 2);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.fillRect(-5, 5, 10, 2);
+        ctx.fillStyle = outline;
+        ctx.fillRect(-4, -5 - hop, 8, 5);
+        ctx.fillRect(1, -7 - hop, 5, 3);
+        ctx.fillRect(5, -8 - hop, 3, 2);
+        ctx.fillRect(-5, -6 - hop, 2, 2);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(-3, -4 - hop, 6, 4);
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fillRect(1, -6 - hop, 4, 2);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(5, -8 - hop, 3, 1);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(6, -8 - hop, 2, 1);
+        ctx.fillStyle = '#181412';
+        ctx.fillRect(-4, -6 - hop, 1, 1);
+        ctx.fillRect(0, -5 - hop, 2, 2);
         break;
       }
       default:

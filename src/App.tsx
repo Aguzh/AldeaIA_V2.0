@@ -247,7 +247,7 @@ export function hydrateSimulationState(parsed: Partial<SimulationState>): Simula
 
   const nextState: SimulationState = {
     ...base,
-    schemaVersion: 3,
+    schemaVersion: typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 3,
     pendingSounds: [],
     day: parsedDay,
     minute: clamp(finiteOr(parsed.minute, base.minute), 0, 1440),
@@ -841,7 +841,7 @@ export default function App() {
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.2 : -0.2;
       const z0 = cameraRef.current.zoom;
-      const z1 = clamp(Math.round((z0 + delta) * 100) / 100, 0.6, 3.2);
+      const z1 = clamp(Math.round((z0 + delta) * 100) / 100, 0.6, 8);
       if (z1 === z0) return;
 
       const rect = canvas.getBoundingClientRect();

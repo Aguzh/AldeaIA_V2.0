@@ -121,7 +121,8 @@ export type AnimalType =
   | 'chicken'
   | 'cow'
   | 'horse'
-  | 'sheep';
+  | 'sheep'
+  | 'bird';
 
 export type FishVariant = 'trout' | 'salmon' | 'goldfish' | 'catfish';
 
@@ -411,6 +412,7 @@ export interface Agent {
   taskType: TaskType;
   taskTimer: number;
   taskTargetId: number | null;
+  taskCommitTicks?: number;
   activity: string;
   thought: string;
   importance: number;
@@ -585,8 +587,18 @@ export interface OllamaConfig {
   model: string;
 }
 
+// `ollama_qwen` es un nombre heredado: representa "Ollama local con cualquier modelo"
+// (ya no está atado a Qwen). `local_other` cubre el resto de endpoints locales
+// (Ollama o compatible con OpenAI, por ej. LM Studio). Ambas son modalidades locales.
 export type AIModality = 'ollama_qwen' | 'local_other' | 'cloud' | 'none';
-export type CloudAIProvider = 'gemini' | 'openai' | 'anthropic' | 'custom_openai';
+export type CloudAIProvider =
+  | 'gemini'
+  | 'openai'
+  | 'anthropic'
+  | 'deepseek'
+  | 'groq'
+  | 'openrouter'
+  | 'custom_openai';
 export type LocalAIProtocol = 'ollama' | 'openai_compatible';
 export type AIHealthStatus = 'connected' | 'ready' | 'fallback' | 'disabled' | 'error';
 
@@ -1107,7 +1119,7 @@ export type QwenAction =
   | { type: 'KILL_CROPS' }
   | { type: 'ADD_ROADS'; roadType?: RoadType; withLamp?: boolean }
   | { type: 'GENERATE_ECONOMY' }
-  | { type: 'ALLOW_MORE_VILLAGERS'; spawnCount?: number; encouragePregnancies?: boolean }
+  | { type: 'ALLOW_MORE_VILLAGERS'; spawnCount?: number; encouragePregnancies?: boolean; name?: string }
   | {
       type: 'ASSIGN_ACTIVE_JOBS';
       preferredJob?: JobType;

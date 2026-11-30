@@ -7,9 +7,7 @@ import type {
   JobType,
   SimulationState,
 } from '../types/simulation';
-import { addLog, clamp, DAYS_PER_YEAR } from './rules';
-import { trackDivineIntervention } from './civilizationSystems';
-import { emitSimEvent } from './eventBus';
+import { addLog, DAYS_PER_YEAR } from './rules';
 
 export function ensureHistoryDefaults(state: SimulationState): void {
   if (!Array.isArray(state.chronicleArchive)) state.chronicleArchive = [];
@@ -212,16 +210,6 @@ export function evaluateDecadeSummaries(state: SimulationState): void {
   }
 }
 
-export function divineAmendChronicle(state: SimulationState, entryText: string): void {
-  ensureHistoryDefaults(state);
-  const clean = entryText.trim().slice(0, 140);
-  if (!clean) return;
-  recordCategorizedChronicle(state, 'divine', `Crónica Divina: ${clean}`);
-  trackDivineIntervention(state, 'economicInterventions', 1);
-  emitSimEvent(state, 'tradition_born', clean);
-  addLog(state, `Intervención Divina registró en la crónica: "${clean}".`, 'violet');
-}
-
 export function getLiveCurrentDecadePreview(state: SimulationState): DecadeSummary {
   const currentYear = Math.floor((Math.max(1, state.day) - 1) / DAYS_PER_YEAR) + 1;
   const currentDecade = Math.floor((currentYear - 1) / 10) + 1;
@@ -238,8 +226,4 @@ export function recordHistoricalFigureBirthOrDeath(
       fig.deathDay = deathDay;
     }
   }
-}
-
-export function clampHistoryIndex(val: number, min: number, max: number): number {
-  return clamp(val, min, max);
 }

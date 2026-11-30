@@ -11,7 +11,6 @@ import {
   addLog,
   clamp,
   contractDiseaseForAgent,
-  DAYS_PER_YEAR,
   isBuildingOperational,
   pushSoundCue,
 } from './rules';
@@ -690,8 +689,4 @@ export function divineAdjustSocietyIndicator(
     `Intervención Divina ajustó indicador social (${target} ${delta >= 0 ? '+' : ''}${delta}).`
   );
   addLog(state, `Intervención Divina ajustó ${target} (${delta >= 0 ? '+' : ''}${delta}).`, 'violet');
-}
-
-export function getTotalLivingDaysEstimate(state: SimulationState): number {
-  return Math.max(1, Math.floor(state.day / DAYS_PER_YEAR));
 }

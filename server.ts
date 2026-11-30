@@ -282,9 +282,50 @@ async function getOrBuildPortableHtml(rootDir = ROOT_DIR): Promise<string> {
 const SAVE_DATA_DIR = path.join(ROOT_DIR, 'data');
 const SAVE_STATE_FILE = path.join(SAVE_DATA_DIR, 'aldea-state.json');
 
-const sessionCloudKeys: Record<'openai' | 'anthropic' | 'custom_openai', string> = {
+// User-Agent configurable para peticiones salientes a APIs en la nube; evita bloqueos
+// de firewall/WAF o filtros anti-bot de los proveedores externos.
+export const AI_USER_AGENT = process.env.ALDEA_AI_USER_AGENT ?? 'Mozilla/5.0 (compatible; AldeaIA/2.0)';
+
+// URLs base de los proveedores OpenAI-compatibles en la nube.
+export const CLOUD_AI_BASE_URLS: Record<'openai' | 'deepseek' | 'groq' | 'openrouter', string> = {
+  openai: 'https://api.openai.com/v1',
+  deepseek: 'https://api.deepseek.com/v1',
+  groq: 'https://api.groq.com/openai/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+};
+
+export const CLOUD_AI_PROVIDER_LABELS: Record<
+  'gemini' | 'openai' | 'anthropic' | 'deepseek' | 'groq' | 'openrouter' | 'custom_openai',
+  string
+> = {
+  gemini: 'Gemini',
+  openai: 'OpenAI',
+  anthropic: 'Claude',
+  deepseek: 'DeepSeek',
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
+  custom_openai: 'Nube',
+};
+
+// Encabezados HTTP estándar (User-Agent, Accept y Content-Type) para peticiones salientes.
+export function buildCloudHeaders(apiKey?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'User-Agent': AI_USER_AGENT,
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  return headers;
+}
+
+type EditableCloudProvider = 'openai' | 'anthropic' | 'deepseek' | 'groq' | 'openrouter' | 'custom_openai';
+
+const sessionCloudKeys: Record<EditableCloudProvider, string> = {
   openai: '',
   anthropic: '',
+  deepseek: '',
+  groq: '',
+  openrouter: '',
   custom_openai: '',
 };
 
@@ -315,7 +356,7 @@ function validateSafeCloudEndpoint(rawUrl: string): URL {
 }
 
 async function executeCloudAIQuery(params: {
-  provider: 'gemini' | 'openai' | 'anthropic' | 'custom_openai';
+  provider: 'gemini' | 'openai' | 'anthropic' | 'deepseek' | 'groq' | 'openrouter' | 'custom_openai';
   model: string;
   endpoint?: string;
   systemPrompt: string;
@@ -332,7 +373,7 @@ async function executeCloudAIQuery(params: {
     }
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: { headers: { 'User-Agent': AI_USER_AGENT, Accept: 'application/json' } },
     });
     const modelName = params.model?.trim() || 'gemini-4-hydrogen';
     const response = await ai.models.generateContent({
@@ -349,18 +390,28 @@ async function executeCloudAIQuery(params: {
     return { text, providerLabel: `Gemini (${modelName})` };
   }
 
-  if (params.provider === 'openai') {
-    const apiKey = process.env.OPENAI_API_KEY?.trim() || sessionCloudKeys.openai;
+  if (
+    params.provider === 'openai' ||
+    params.provider === 'deepseek' ||
+    params.provider === 'groq' ||
+    params.provider === 'openrouter'
+  ) {
+    const envKey =
+      params.provider === 'openai'
+        ? process.env.OPENAI_API_KEY
+        : params.provider === 'deepseek'
+          ? process.env.DEEPSEEK_API_KEY
+          : params.provider === 'groq'
+            ? process.env.GROQ_API_KEY
+            : process.env.OPENROUTER_API_KEY;
+    const apiKey = envKey?.trim() || sessionCloudKeys[params.provider];
     if (!apiKey) {
-      throw new Error('Falta API key de OpenAI (variable OPENAI_API_KEY o clave de sesión).');
+      throw new Error(`Falta API key de ${CLOUD_AI_PROVIDER_LABELS[params.provider]} (variable de entorno o clave de sesión).`);
     }
-    const model = params.model?.trim() || 'gpt-4o-mini';
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const model = params.model?.trim() || (params.provider === 'deepseek' ? 'deepseek-chat' : 'gpt-4o-mini');
+    const res = await fetch(`${CLOUD_AI_BASE_URLS[params.provider]}/chat/completions`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers: buildCloudHeaders(apiKey),
       body: JSON.stringify({
         model,
         temperature,
@@ -376,11 +427,11 @@ async function executeCloudAIQuery(params: {
       error?: { message?: string };
     };
     if (!res.ok) {
-      throw new Error(data.error?.message || `OpenAI respondió HTTP ${res.status}`);
+      throw new Error(data.error?.message || `${CLOUD_AI_PROVIDER_LABELS[params.provider]} respondió HTTP ${res.status}`);
     }
     const text = data.choices?.[0]?.message?.content?.trim() ?? '';
-    if (!text) throw new Error('OpenAI devolvió una respuesta vacía.');
-    return { text, providerLabel: `OpenAI (${model})` };
+    if (!text) throw new Error(`${CLOUD_AI_PROVIDER_LABELS[params.provider]} devolvió una respuesta vacía.`);
+    return { text, providerLabel: `${CLOUD_AI_PROVIDER_LABELS[params.provider]} (${model})` };
   }
 
   if (params.provider === 'anthropic') {
@@ -392,6 +443,8 @@ async function executeCloudAIQuery(params: {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
+        'User-Agent': AI_USER_AGENT,
+        Accept: 'application/json',
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
@@ -416,16 +469,14 @@ async function executeCloudAIQuery(params: {
     return { text, providerLabel: `Claude (${model})` };
   }
 
-  // custom_openai (validated external HTTPS URL)
+  // custom_openai (URL HTTPS externa validada)
   const targetUrl = validateSafeCloudEndpoint(params.endpoint || '');
   const apiKey = sessionCloudKeys.custom_openai || process.env.CUSTOM_AI_API_KEY?.trim() || '';
   const model = params.model?.trim() || 'gpt-4o-mini';
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
   const res = await fetch(targetUrl.toString(), {
     method: 'POST',
-    headers,
+    headers: buildCloudHeaders(apiKey),
     body: JSON.stringify({
       model,
       temperature,
@@ -456,6 +507,9 @@ async function startServer() {
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim() || sessionCloudKeys.openai),
       anthropicConfigured: Boolean(process.env.ANTHROPIC_API_KEY?.trim() || sessionCloudKeys.anthropic),
+      deepseekConfigured: Boolean(process.env.DEEPSEEK_API_KEY?.trim() || sessionCloudKeys.deepseek),
+      groqConfigured: Boolean(process.env.GROQ_API_KEY?.trim() || sessionCloudKeys.groq),
+      openrouterConfigured: Boolean(process.env.OPENROUTER_API_KEY?.trim() || sessionCloudKeys.openrouter),
       customConfigured: Boolean(process.env.CUSTOM_AI_API_KEY?.trim() || sessionCloudKeys.custom_openai),
     });
   });
@@ -463,11 +517,18 @@ async function startServer() {
   app.post('/api/ai/credentials', (req, res) => {
     const rawProvider = req.body?.provider;
     const apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-    if (rawProvider !== 'openai' && rawProvider !== 'anthropic' && rawProvider !== 'custom_openai') {
+    if (
+      rawProvider !== 'openai' &&
+      rawProvider !== 'anthropic' &&
+      rawProvider !== 'deepseek' &&
+      rawProvider !== 'groq' &&
+      rawProvider !== 'openrouter' &&
+      rawProvider !== 'custom_openai'
+    ) {
       res.status(400).json({ error: 'Proveedor no editable desde sesión (Gemini usa variable de entorno del servidor).' });
       return;
     }
-    const providerKey: keyof typeof sessionCloudKeys = rawProvider;
+    const providerKey = rawProvider as EditableCloudProvider;
     sessionCloudKeys[providerKey] = apiKey;
     res.json({ ok: true, configured: Boolean(apiKey) });
   });

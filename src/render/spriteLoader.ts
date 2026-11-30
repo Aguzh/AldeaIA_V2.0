@@ -13,7 +13,8 @@ export type SpriteSheetKey =
   | 'catsBears'
   | 'dogFish'
   | 'university'
-  | 'graveyard';
+  | 'graveyard'
+  | 'birds';
 
 export type RgbColor = readonly [number, number, number];
 
@@ -55,6 +56,7 @@ const SHEET_PATHS: Record<SpriteSheetKey, string> = {
   dogFish: '/assets/sprites/dog-and-fish.jpg',
   university: '/assets/sprites/university-campus.jpg',
   graveyard: '/assets/sprites/graveyard-kit.jpg',
+  birds: '/assets/sprites/wildlife-birds.png',
 };
 
 declare global {
@@ -89,6 +91,7 @@ const SHEET_DEFAULT_BG: Record<SpriteSheetKey, RgbColor> = {
   dogFish: [116, 133, 141],
   university: [128, 145, 155],
   graveyard: [127, 141, 154],
+  birds: [130, 144, 154],
 };
 
 interface SheetCacheEntry {

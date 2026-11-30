@@ -103,10 +103,6 @@ export function emitSimEvent(
   return event;
 }
 
-export function getRecentSimEvents(): SimEvent[] {
-  return recentEventsBuffer;
-}
-
 export function getTotalDispatchedEventsCount(): number {
   return totalEventsDispatched;
 }

@@ -30,7 +30,6 @@ import {
   craftToolsForAgent,
   createAnimal,
   createBridge,
-  createEmptyHouseStorage,
   createFarmPlot,
   createHouseNearCenter,
   createPlaza,
@@ -74,7 +73,6 @@ import {
   getTerrainZoneAt,
   GOLD_COIN_BACKING,
   grantBankLoan,
-  handleAgentDeath,
   hasAvailableOperatorForBuilding,
   HOUSE_SIZE_CAPACITIES,
   infectAgent,
@@ -133,7 +131,6 @@ import {
   shouldBuildHouse,
   SILVER_COIN_BACKING,
   SOUTH_CENTER_Y,
-  spawnFire,
   SPECIAL_BUILDING_COSTS,
   SPEED_TIMINGS,
   startConstructionProject,
@@ -181,8 +178,8 @@ test('El juego inicia con 5 mujeres, 5 hombres, recursos finitos y sin ninguna c
   assert.equal(state.riverFishStock, state.riverFishMaxStock);
   assert.equal(state.laws.length, 7);
 
-  // Río horizontal en la mitad exacta del mapa (y≈446..514), sin fundadores ni animales terrestres en el agua
-  assert.ok(RIVER_TOP_Y >= 400 && RIVER_BOTTOM_Y <= 560);
+  // Río horizontal en la mitad del mapa, sin fundadores ni animales terrestres en el agua
+  assert.ok(RIVER_TOP_Y >= CANVAS_HEIGHT * 0.4 && RIVER_BOTTOM_Y <= CANVAS_HEIGHT * 0.6);
   assert.ok(WORLD_CENTER_Y >= RIVER_TOP_Y && WORLD_CENTER_Y <= RIVER_BOTTOM_Y);
   assert.ok(NORTH_CENTER_Y < RIVER_TOP_Y && SOUTH_CENTER_Y > RIVER_BOTTOM_Y);
   assert.ok(state.agents.every((a) => !isPointInRiverWater(a.x, a.y, null)));
@@ -764,8 +761,8 @@ test('Tormentas eléctricas, incendios, préstamos bancarios, contratos de apren
 });
 
 test('Economía respaldada en Oro y Plata, Crónica ilimitada en estado, Defensa, Taming, Eliminación y Velocidades x2/x4', () => {
-  assert.equal(CANVAS_WIDTH, 1440);
-  assert.equal(CANVAS_HEIGHT, 960);
+  assert.equal(CANVAS_WIDTH, 2880);
+  assert.equal(CANVAS_HEIGHT, 1920);
   assert.equal(getTerrainZoneAt(FOREST_MAX_X - 40), 'forest');
   assert.equal(getTerrainZoneAt(MOUNTAIN_MIN_X + 40), 'mountain');
 
@@ -1783,8 +1780,8 @@ test('Caminos funcionales conectados puerta a puerta sin tramos aislados ni sola
 
   const plaza = createPlaza(state, 'Mateo');
   const bridge = createBridge(state, 'Lucas');
-  const h1 = createHouseNearCenter(state, 'Elena', 'south', 'medium', 560, 620);
-  const h2 = createHouseNearCenter(state, 'Mateo', 'north', 'small', 720, 340);
+  createHouseNearCenter(state, 'Elena', 'south', 'medium', 560, 620);
+  createHouseNearCenter(state, 'Mateo', 'north', 'small', 720, 340);
   const market = createSpecialBuilding(state, 'market', 'Sofia', 860, 640)!;
   assert.ok(plaza && bridge && market);
 
@@ -1912,6 +1909,7 @@ test('Progresión de eras por méritos estrictos y compuerta Civilización para 
     { ...baseDisc, id: 'd2', name: 'Brújula', category: 'oficio', era: 'wood', discoveredDay: 8 },
     { ...baseDisc, id: 'd3', name: 'Acero', category: 'sociedad', era: 'iron', discoveredDay: 12 },
   ];
+  state.evolutionStats!.natural.births = 6;
   assert.equal(computeEra(state.knowledge, state.houses, state), 'civilization');
   state.era = 'civilization';
   builder.assignedBuildingId = null;
@@ -2026,6 +2024,56 @@ test('Directivas Qwen 2.5: purga por edad (>100 años) y nombre del próximo hij
   applyQwenActions(state, nameRes.actions, () => 0);
   const consumed = consumePendingBabyName(state, mother, father);
   assert.equal(consumed, 'Tatatata');
+});
+
+test('interpretQwenDirective captura el nombre y applyQwenActions crea el aldeano con ese nombre', () => {
+  const state = createInitialState();
+  const before = state.agents.length;
+
+  const res = interpretQwenDirective('quiero más aldeanos llamado Valentina', []);
+  const spawnAction = res.actions.find((a) => a.type === 'ALLOW_MORE_VILLAGERS');
+  assert.ok(spawnAction, 'Debe interpretarse como una expansión poblacional');
+  assert.equal((spawnAction as { name?: string }).name, 'Valentina');
+
+  const executed = applyQwenActions(state, res.actions, spawnSettlers);
+  assert.ok(state.agents.length > before, 'Debe crearse al menos un aldeano');
+  assert.equal(state.agents[before].name, 'Valentina', 'El primer colono debe tener el nombre pedido');
+  assert.ok(executed.some((e) => e.includes('Valentina')), 'El resultado debe reflejar el nombre aplicado');
+});
+
+test('un aldeano no se asigna a una parcela inalcanzable al otro lado del río sin puente', () => {
+  const state = createInitialState();
+  const agent = state.agents[0];
+  state.agents = [agent];
+  state.bridge = null;
+  state.houses = [];
+  state.specialBuildings = [];
+  state.roads = [];
+  state.animals = [];
+  state.fires = [];
+  state.resources = [];
+
+  agent.job = 'Agricultor';
+  agent.hunger = 0;
+  agent.energy = 100;
+  agent.health = 100;
+  agent.inv.food = 0;
+  agent.houseId = null;
+  agent.isSick = false;
+  agent.taskType = 'idle';
+  agent.taskTimer = 0;
+  agent.y = SOUTH_CENTER_Y;
+
+  const northFarm = createFarmPlot(state, 'north');
+  const southFarm = createFarmPlot(state, 'south');
+  northFarm.growth = 95;
+  southFarm.growth = 95;
+
+  tickSimulation(state, 1);
+
+  assert.equal(agent.taskType, 'farm_crops');
+  assert.equal(agent.taskTargetId, southFarm.id, 'Debe apuntar a la parcela alcanzable del sur');
+  assert.notEqual(agent.taskTargetId, northFarm.id, 'No debe apuntar a una parcela al otro lado del río');
 });
 
 
