@@ -2235,9 +2235,20 @@ export function decideVillagerMajorAction(
         return { approved: true, summary };
       }
       if (agent.isSick) {
-        if (canAgentRest(agent)) {
+        const house = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
+        const canReachHouse =
+          house !== null &&
+          house !== undefined &&
+          (isBridgePassable(state) || (agent.y < RIVER_TOP_Y) === (house.y + 12 < RIVER_TOP_Y));
+        if (canAgentRest(agent) && canReachHouse && house) {
           agent.taskType = 'sleep';
-          agent.activity = getConciseTaskLabel('sleep');
+          agent.taskTargetId = house.id;
+          agent.taskTimer = 42;
+          agent.taskCommitTicks = 0;
+          agent.activity =
+            Math.hypot(agent.x - house.x, agent.y - (house.y + 12)) <= 22
+              ? getConciseTaskLabel('sleep')
+              : 'Yendo a dormir a casa';
           const summary = `Qwen 2.5 ordenó reposo médico en casa a ${agent.name}.`;
           agent.lastQwenDecision = summary;
           agent.qwenPlan = 'Recuperar salud en vivienda / Hospital';
@@ -2929,6 +2940,13 @@ export function runQwenRepresentativeAutonomousTurn(state: SimulationState): str
   if (!rep) return [];
 
   const executed: string[] = [];
+  if (
+    state.houses.length > 0 &&
+    state.agents.some((a) => a.houseId === null) &&
+    state.houses.some((h) => state.agents.filter((a) => a.houseId === h.id).length < h.capacity)
+  ) {
+    rebalanceFamilyHousing(state);
+  }
   const totalFood =
     state.agents.reduce((acc, a) => acc + a.inv.food + a.breadCount, 0) +
     state.houses.reduce((acc, h) => acc + h.storage.food, 0);
@@ -3198,9 +3216,9 @@ export function createVillagePetition(
     case 'morale_blessing':
     default:
       kind = 'consulta';
-      title = 'Renovar el ánimo, energía y esperanza de la aldea';
-      message = `${rep.name} consulta a la Intervención Divina para bendecir el ánimo, la salud y la energía colectiva de todos los habitantes.`;
-      effectSummary = 'Si es escuchado: +20 ánimo, +15 energía y +6 salud en toda la aldea. Si no es escuchado: pedido ignorado.';
+      title = 'Renovar el ánimo y esperanza de la aldea';
+      message = `${rep.name} consulta a la Intervención Divina para bendecir el ánimo y la salud colectiva de todos los habitantes.`;
+      effectSummary = 'Si es escuchado: +20 ánimo y +6 salud en toda la aldea. Si no es escuchado: pedido ignorado.';
       break;
   }
 
@@ -3385,7 +3403,6 @@ export function resolvePetition(
         for (const agent of state.agents) {
           agent.inv.food += 3;
           agent.hunger = clamp(agent.hunger - 25, 0, 100);
-          agent.energy = clamp(agent.energy + 10, 0, 100);
         }
         for (const h of state.houses) {
           h.storage.food += 4;
@@ -3406,10 +3423,7 @@ export function resolvePetition(
         break;
       }
       case 'morale_blessing': {
-        for (const agent of state.agents) {
-          agent.energy = clamp(agent.energy + 15, 0, 100);
-        }
-        fulfillmentDetail = 'Cumplido: +20 ánimo, +15 energía y +6 salud colectiva.';
+        fulfillmentDetail = 'Cumplido: +20 ánimo y +6 salud colectiva.';
         break;
       }
       case 'negative_overwork': {
@@ -3663,9 +3677,35 @@ export function enforceLawViolation(
  * si superan la capacidad buscan una más grande; si exceden 8 en una Grande, hijos adultos mayores se independizan.
  */
 export function rebalanceFamilyHousing(state: SimulationState): void {
-  if (state.houses.length === 0) return;
+  if (state.houses.length === 0) {
+    for (const a of state.agents) a.houseId = null;
+    return;
+  }
 
+  const validHouseIds = new Set(state.houses.map((h) => h.id));
+  const bridgeReady = isBridgePassable(state);
   const occupantsOf = (houseId: number) => state.agents.filter((a) => a.houseId === houseId);
+  const canReachHouse = (agent: Agent, h: House) =>
+    bridgeReady || (agent.y < RIVER_TOP_Y) === (h.y + 12 < RIVER_TOP_Y);
+
+  // 0. Limpiar referencias huérfanas y reubicar si quedó del otro lado sin puente y hay cupo en su orilla
+  for (const a of state.agents) {
+    if (a.houseId !== null && !validHouseIds.has(a.houseId)) {
+      a.houseId = null;
+      continue;
+    }
+    if (a.houseId !== null && !bridgeReady) {
+      const curHouse = state.houses.find((h) => h.id === a.houseId);
+      if (curHouse && !canReachHouse(a, curHouse)) {
+        const sameBankOpen = state.houses.find(
+          (h) => canReachHouse(a, h) && occupantsOf(h.id).length < h.capacity
+        );
+        if (sameBankOpen) {
+          a.houseId = sameBankOpen.id;
+        }
+      }
+    }
+  }
 
   // 1. Mantener parejas en la misma vivienda cuando hay espacio o buscando una mayor
   for (const a of state.agents) {
@@ -3675,19 +3715,24 @@ export function rebalanceFamilyHousing(state: SimulationState): void {
 
     if (a.houseId !== null && partner.houseId === a.houseId) continue;
     const houseA = a.houseId !== null ? state.houses.find((h) => h.id === a.houseId) : null;
-    if (houseA && occupantsOf(houseA.id).length < houseA.capacity) {
+    if (houseA && canReachHouse(partner, houseA) && occupantsOf(houseA.id).length < houseA.capacity) {
       partner.houseId = houseA.id;
       continue;
     }
     const houseB = partner.houseId !== null ? state.houses.find((h) => h.id === partner.houseId) : null;
-    if (houseB && occupantsOf(houseB.id).length < houseB.capacity) {
+    if (houseB && canReachHouse(a, houseB) && occupantsOf(houseB.id).length < houseB.capacity) {
       a.houseId = houseB.id;
       continue;
     }
     const openLarge = state.houses
       .slice()
       .sort((x, y) => y.capacity - x.capacity)
-      .find((h) => h.capacity - occupantsOf(h.id).length >= 2);
+      .find(
+        (h) =>
+          canReachHouse(a, h) &&
+          canReachHouse(partner, h) &&
+          h.capacity - occupantsOf(h.id).length >= 2
+      );
     if (openLarge) {
       a.houseId = openLarge.id;
       partner.houseId = openLarge.id;
@@ -3723,11 +3768,48 @@ export function rebalanceFamilyHousing(state: SimulationState): void {
     let currentCount = occ.length;
     for (const mover of excessCandidates) {
       if (currentCount <= house.capacity) break;
-      const otherOpen = state.houses.find(
-        (h) => h.id !== house.id && occupantsOf(h.id).length < h.capacity
-      );
+      const otherOpen =
+        state.houses.find(
+          (h) => h.id !== house.id && canReachHouse(mover, h) && occupantsOf(h.id).length < h.capacity
+        ) ??
+        state.houses.find((h) => h.id !== house.id && occupantsOf(h.id).length < h.capacity);
       mover.houseId = otherOpen ? otherOpen.id : null;
       currentCount--;
+    }
+  }
+
+  // 3. Asignar a cualquier aldeano sin vivienda a una casa existente con camas libres
+  for (const a of state.agents) {
+    if (a.houseId !== null) continue;
+    const partner = a.partnerId !== null ? state.agents.find((p) => p.id === a.partnerId) : null;
+    if (partner && partner.houseId !== null) {
+      const pHouse = state.houses.find((h) => h.id === partner.houseId);
+      if (pHouse && canReachHouse(a, pHouse) && occupantsOf(pHouse.id).length < pHouse.capacity) {
+        a.houseId = pHouse.id;
+        continue;
+      }
+    }
+    const parentHouseId =
+      state.agents.find((p) => (p.id === a.motherId || p.id === a.fatherId) && p.houseId !== null)?.houseId ?? null;
+    if (parentHouseId !== null) {
+      const parHouse = state.houses.find((h) => h.id === parentHouseId);
+      if (parHouse && canReachHouse(a, parHouse) && occupantsOf(parHouse.id).length < parHouse.capacity) {
+        a.houseId = parHouse.id;
+        continue;
+      }
+    }
+    const openSameBank = state.houses.find(
+      (h) => canReachHouse(a, h) && occupantsOf(h.id).length < h.capacity
+    );
+    if (openSameBank) {
+      a.houseId = openSameBank.id;
+      continue;
+    }
+    const anyOpen = bridgeReady
+      ? state.houses.find((h) => occupantsOf(h.id).length < h.capacity)
+      : undefined;
+    if (anyOpen) {
+      a.houseId = anyOpen.id;
     }
   }
 }
@@ -4041,6 +4123,7 @@ export function handleAgentDeath(
   if (state.highlightFamilyAgentId === deceased.id) state.highlightFamilyAgentId = null;
 
   if (!options?.skipPostSync) {
+    rebalanceFamilyHousing(state);
     syncSpecialBuildingStaff(state);
     recalculateEconomyReserve(state);
     electRepresentative(state);
@@ -8089,10 +8172,13 @@ export function applyQwenActions(
           cureAgent(state, target.id);
           changes.push('atención médica');
         } else if (action.action === 'build') {
-          target.taskType = 'build_house';
-          target.taskTimer = 36;
-          target.activity = getConciseTaskLabel('build_house');
-          changes.push('priorizar construcción');
+          if (!target.isChild) {
+            if (!action.job && target.job !== 'Constructor') {
+              setAgentJob(state, target, 'Constructor', 'directiva Qwen 2.5');
+            }
+            target.taskTimer = 0;
+            changes.push('priorizar construcción');
+          }
         } else if (action.action === 'trade') {
           target.taskType = 'trade';
           target.taskTimer = 36;
@@ -9281,6 +9367,19 @@ export function migrateAndRecoverVillageState(state: SimulationState): {
       notes.push(`Obra pendiente de ${agent.name} reintegrada al depósito.`);
     }
   }
+  rebalanceFamilyHousing(state);
+  for (const agent of state.agents) {
+    if (agent.taskType === 'sleep') {
+      const h = agent.houseId !== null ? state.houses.find((house) => house.id === agent.houseId) : null;
+      const reachable = h && (isBridgePassable(state) || (agent.y < RIVER_TOP_Y) === (h.y + 12 < RIVER_TOP_Y));
+      if (!canAgentRest(agent) || !reachable) {
+        agent.taskType = 'idle';
+        agent.taskTargetId = null;
+        agent.taskTimer = 0;
+        agent.activity = getConciseTaskLabel('idle');
+      }
+    }
+  }
 
   // Reparar nodos marcados como depleted por error cuando aún tienen cantidad > 0
   for (const node of state.resources) {
@@ -9533,7 +9632,7 @@ export function getBuildingOccupancySnapshot(state: SimulationState): {
         !insideAgentIds.has(a.id) &&
         a.jailedDays <= 0 &&
         ((a.houseId === house.id &&
-          ((a.taskType === 'sleep' && Math.hypot(a.x - house.x, a.y - (house.y + 12)) <= 26) ||
+          ((a.taskType === 'sleep' && Math.hypot(a.x - house.x, a.y - (house.y + 12)) <= 22) ||
             (a.taskType === 'store_home' && Math.hypot(a.x - house.x, a.y - (house.y + 10)) <= 26))) ||
           (a.taskType === 'repair_building' &&
             (house.durability < 75 || house.maintenanceStatus !== 'ok') &&

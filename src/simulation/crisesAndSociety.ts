@@ -679,9 +679,6 @@ export function divineAdjustSocietyIndicator(
     state.politics.legitimacy = clamp(state.politics.legitimacy + Math.round(delta * 0.6), 5, 100);
   } else if (target === 'security') {
     state.fires = [];
-    for (const a of state.agents) {
-      a.energy = clamp(a.energy + 10, 0, 100);
-    }
   }
   computeSocietyIndicatorsDaily(state);
   trackDivineIntervention(

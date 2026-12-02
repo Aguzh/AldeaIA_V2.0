@@ -18,6 +18,7 @@ import {
   DAYS_PER_YEAR,
   electRepresentative,
   findNearestClearGroundSpot,
+  isBridgePassable,
   repairDamagedStructures,
   RIVER_BOTTOM_Y,
   RIVER_TOP_Y,
@@ -638,7 +639,6 @@ export function divineSpawnVillager(state: SimulationState, count = 1): number {
     const sex: 'M' | 'F' = id % 2 === 0 ? 'M' : 'F';
     const pool = sex === 'M' ? namesM : namesF;
     const name = `${pool[id % pool.length]} ${String.fromCharCode(65 + (id % 26))}.`;
-    const openHouse = state.houses.find((h) => state.agents.filter((a) => a.houseId === h.id).length < h.capacity);
     const spawnSpot = findNearestClearGroundSpot(
       state,
       WORLD_CENTER_X + (Math.random() - 0.5) * 440,
@@ -646,6 +646,13 @@ export function divineSpawnVillager(state: SimulationState, count = 1): number {
       10,
       true
     );
+    const openHouse =
+      state.houses.find(
+        (h) =>
+          (isBridgePassable(state) || (h.y < RIVER_TOP_Y) === (spawnSpot.y < RIVER_TOP_Y)) &&
+          state.agents.filter((a) => a.houseId === h.id).length < h.capacity
+      ) ??
+      state.houses.find((h) => state.agents.filter((a) => a.houseId === h.id).length < h.capacity);
     const agent: Agent = {
       id,
       name,

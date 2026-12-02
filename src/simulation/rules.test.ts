@@ -157,6 +157,7 @@ import {
   spawnSettlers,
   tickSimulation,
 } from './engine';
+import { divineAdjustSocietyIndicator } from './crisesAndSociety';
 
 test('El juego inicia con 5 mujeres, 5 hombres, recursos finitos y sin ninguna construcción previa', () => {
   const state = createInitialState();
@@ -2263,7 +2264,161 @@ test('curandero no entra en bucle infinito atendiendo cada tick a un enfermo gra
   assert.ok(state.knowledge - startKnowledge < 15, 'No debe farmear saber infinito por curación repetida');
 });
 
+test('aldeanos salen sin atascarse de casas medianas/grandes o del depósito general al cambiar de tarea o anochecer', () => {
+  const state = createInitialState();
+  state.animals = [];
+  const house = createHouseNearCenter(state, 'Constructor');
+  house.size = 'large';
+  house.capacity = 6;
+  const depot = createSpecialBuilding(state, 'general_depot', 'Constructor')!;
 
+  const waker = state.agents[0];
+  const depotWorker = state.agents[1];
+  state.agents = [waker, depotWorker];
 
+  waker.houseId = house.id;
+  waker.x = house.x;
+  waker.y = house.y + 12;
+  waker.taskType = 'sleep';
+  waker.taskTimer = 1;
+  waker.energy = 100;
+  waker.hunger = 0;
 
+  depotWorker.houseId = house.id;
+  depotWorker.x = depot.x;
+  depotWorker.y = depot.y + 8;
+  depotWorker.taskType = 'store_home';
+  depotWorker.taskTimer = 1;
+  depotWorker.energy = 40;
+  depotWorker.hunger = 0;
 
+  // Primer tramo de día: el aldeano despierto debe salir de la casa grande en los primeros ticks
+  state.minute = DAY_START_MINUTE + 30;
+  const wakeStartX = waker.x;
+  const wakeStartY = waker.y;
+  for (let i = 0; i < 20; i++) {
+    tickSimulation(state, 0.25);
+  }
+  assert.ok(
+    Math.hypot(waker.x - wakeStartX, waker.y - wakeStartY) > 15,
+    'El aldeano debe salir sin quedar atrapado dentro de una casa grande'
+  );
+
+  // De noche: quien estaba dentro del depósito general debe salir y llegar dentro de su casa
+  state.minute = NIGHT_START_MINUTE + 10;
+  for (let i = 0; i < 60; i++) {
+    tickSimulation(state, 0.35);
+  }
+  const snap = getBuildingOccupancySnapshot(state);
+  assert.equal(depotWorker.taskType, 'sleep', 'De noche el trabajador debe ir a dormir');
+  assert.equal(snap.insideAgentIds.has(depotWorker.id), true, 'Debe haber llegado dentro de su casa');
+  assert.ok(
+    Math.hypot(depotWorker.x - house.x, depotWorker.y - (house.y + 12)) <= 22,
+    'Debe descansar dentro del radio de su casa'
+  );
+});
+
+test('de noche aldeanos con casa entran a dormir incluso con hambre o directiva IA, y solo recuperan energía dentro', () => {
+  const state = createInitialState();
+  state.animals = [];
+  const house = createHouseNearCenter(state, 'Constructor');
+  house.storage.food = 4;
+
+  const a = state.agents[0];
+  state.agents = [a];
+  a.houseId = house.id;
+  a.x = house.x + 160;
+  a.y = house.y + 12;
+  a.hunger = 70;
+  a.inv.food = 2;
+  a.energy = 35;
+  a.taskType = 'gather_food';
+  a.taskTimer = 20;
+  a.aiDirectiveUntilMinute = state.day * 1440 + NIGHT_START_MINUTE + 200;
+
+  state.minute = NIGHT_START_MINUTE + 15;
+  for (let i = 0; i < 60; i++) {
+    tickSimulation(state, 0.3);
+  }
+  const snap = getBuildingOccupancySnapshot(state);
+  assert.equal(a.taskType, 'sleep', 'La directiva IA o el hambre no deben impedir dormir en casa de noche');
+  assert.equal(snap.insideAgentIds.has(a.id), true, 'El aldeano debe entrar en su casa para dormir');
+  assert.ok(a.energy > 35, 'Solo dentro de su casa debe recuperar energía');
+});
+
+test('aldeanos sin casa jamás descansan ni recuperan energía fuera (incluyendo peticiones e indicadores)', () => {
+  const state = createInitialState();
+  state.houses = [];
+  state.animals = [];
+  const homeless = state.agents[0];
+  state.agents = [homeless];
+  homeless.houseId = null;
+  homeless.energy = 30;
+  homeless.health = 80;
+  homeless.hunger = 10;
+
+  state.minute = NIGHT_START_MINUTE + 20;
+  for (let i = 0; i < 30; i++) {
+    tickSimulation(state, 0.35);
+  }
+  assert.notEqual(homeless.taskType, 'sleep', 'Sin casa no puede entrar en tarea de descanso');
+  assert.ok(homeless.energy < 30, 'Sin casa debe perder energía durante la noche');
+  assert.ok(homeless.health < 80, 'Sin casa debe perder salud durante la noche');
+
+  const energyBeforePetition = homeless.energy;
+  createVillagePetition(state, false, 'food_supply');
+  resolvePetitionWithQwen(state);
+  assert.equal(homeless.energy, energyBeforePetition, 'Aceptar petición de comida no debe dar descanso gratis');
+
+  createVillagePetition(state, false, 'morale_blessing');
+  resolvePetitionWithQwen(state);
+  assert.equal(homeless.energy, energyBeforePetition, 'Bendición de ánimo no debe restaurar energía sin casa');
+
+  divineAdjustSocietyIndicator(state, 'security', 20);
+  assert.equal(homeless.energy, energyBeforePetition, 'El indicador de seguridad no debe restaurar energía sin casa');
+});
+
+test('aldeano cansado descansando en casa de día continúa durmiendo hasta recuperar >= 75% de energía', () => {
+  const state = createInitialState();
+  state.animals = [];
+  const house = createHouseNearCenter(state, 'Constructor');
+  const sleeper = state.agents[0];
+  state.agents = [sleeper];
+  sleeper.houseId = house.id;
+  sleeper.x = house.x;
+  sleeper.y = house.y + 12;
+  sleeper.energy = 20;
+  sleeper.hunger = 0;
+  sleeper.taskType = 'sleep';
+  sleeper.taskTimer = 2;
+
+  state.minute = DAY_START_MINUTE + 60;
+  for (let i = 0; i < 40; i++) {
+    tickSimulation(state, 0.25);
+    if (sleeper.energy < 75) {
+      assert.equal(
+        sleeper.taskType,
+        'sleep',
+        `No debe despertar prematuramente antes de llegar a 75% (energía=${sleeper.energy.toFixed(1)})`
+      );
+    }
+  }
+});
+
+test('rebalanceFamilyHousing asigna automáticamente a aldeanos sin techo a casas alcanzables con plazas libres', () => {
+  const state = createInitialState();
+  state.houses = [];
+  const house = createHouseNearCenter(state, 'Constructor');
+  house.capacity = 4;
+
+  const subset = state.agents.slice(0, 4);
+  state.agents = subset;
+  for (const ag of subset) {
+    ag.houseId = null;
+    ag.y = house.y + 12;
+  }
+
+  rebalanceFamilyHousing(state);
+  const assigned = subset.filter((ag) => ag.houseId === house.id);
+  assert.equal(assigned.length, 4, 'Debe ocupar las 4 plazas disponibles de la casa alcanzable');
+});
