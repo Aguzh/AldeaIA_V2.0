@@ -7,6 +7,7 @@ import {
   applyQwenActions,
   assignBalancedJob,
   assignQwenAppearanceSetup,
+  BRIDGE_HALF_WIDTH,
   buildQwenVillageTelemetry,
   canAgentRest,
   canAgentsReproduce,
@@ -52,9 +53,12 @@ import {
   getCompetingBuildingCount,
   getConciseTaskLabel,
   getEmotionWorkMultiplier,
+  getFarmObstacleBounds,
+  getHouseObstacleBounds,
   getInsideBuildingAgentIds,
   getOperationalDepots,
   getRoadTileCost,
+  getSpecialBuildingObstacleBounds,
   grantBankLoan,
   handleAgentDeath,
   interpretQwenDirective,
@@ -182,8 +186,13 @@ const FEMALE_NAMES = ['Luna', 'Sofía', 'Alma', 'Mía', 'Vera', 'Nina', 'Clara',
 
 let ollamaDecisionInFlight = false;
 
-// Rastrea la última posición de cada aldeano para detectar y resolver atascos de ruta/tarea.
-const agentLastPositions = new Map<number, { x: number; y: number; stuckTicks: number }>();
+// Rastrea el progreso real de desplazamiento de cada aldeano para detectar atascos sin expulsar a quienes esperan o trabajan dentro de edificios.
+const agentLastPositions = new Map<
+  number,
+  { anchorX: number; anchorY: number; windowTicks: number; stuckTicks: number }
+>();
+// Evita bucles infinitos de atención médica repetida tick tras tick sobre el mismo paciente.
+const agentHealCooldownUntil = new Map<number, number>();
 
 export function createAgent(
   id: number,
@@ -367,6 +376,8 @@ function pickBiasedResourceX(type: ResourceNode['type']): number {
 }
 
 export function createInitialState(): SimulationState {
+  agentLastPositions.clear();
+  agentHealCooldownUntil.clear();
   const state: SimulationState = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     pendingSounds: [],
@@ -548,30 +559,46 @@ export function createInitialState(): SimulationState {
   ensureQwenControlledRepresentative(state);
   runQwenRepresentativeAutonomousTurn(state);
 
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 14; i++) {
     createAnimal(
       state,
       'fish',
-      220 + i * 340,
-      RIVER_TOP_Y + 28 + (i % 3) * 32,
+      160 + i * 185,
+      RIVER_TOP_Y + 24 + (i % 3) * 32,
       FISH_VARIANTS[i % FISH_VARIANTS.length]
     );
   }
   createAnimal(state, 'cat', WORLD_CENTER_X - 150, SOUTH_CENTER_Y - 30);
+  createAnimal(state, 'cat', WORLD_CENTER_X + 180, SOUTH_CENTER_Y - 140);
   createAnimal(state, 'dog', WORLD_CENTER_X + 150, SOUTH_CENTER_Y + 30);
+  createAnimal(state, 'dog', WORLD_CENTER_X - 210, SOUTH_CENTER_Y + 110);
   createAnimal(state, 'chicken', 840, SOUTH_CENTER_Y - 80);
   createAnimal(state, 'chicken', 900, SOUTH_CENTER_Y - 20);
+  createAnimal(state, 'chicken', 1180, SOUTH_CENTER_Y - 110);
   createAnimal(state, 'cow', 980, SOUTH_CENTER_Y + 100);
   createAnimal(state, 'cow', 1110, SOUTH_CENTER_Y + 160);
+  createAnimal(state, 'cow', 1260, SOUTH_CENTER_Y + 140);
   createAnimal(state, 'horse', 1920, NORTH_CENTER_Y);
   createAnimal(state, 'horse', 2020, SOUTH_CENTER_Y + 20);
+  createAnimal(state, 'horse', 920, SOUTH_CENTER_Y + 190);
   createAnimal(state, 'sheep', 1960, SOUTH_CENTER_Y - 120);
+  createAnimal(state, 'sheep', 1840, SOUTH_CENTER_Y + 90);
+  createAnimal(state, 'sheep', 1040, NORTH_CENTER_Y + 60);
   createAnimal(state, 'wildcat', 280, 360);
+  createAnimal(state, 'wildcat', 310, 1480);
+  createAnimal(state, 'wildcat', 420, 1280);
   createAnimal(state, 'bear', 2540, 380);
+  createAnimal(state, 'bear', 2580, 1460);
   createAnimal(state, 'bird', 420, 380);
   createAnimal(state, 'bird', 1160, 520);
   createAnimal(state, 'bird', 1600, 1680);
   createAnimal(state, 'bird', 2040, 860);
+  createAnimal(state, 'bird', 620, 1240);
+  createAnimal(state, 'bird', 1340, 1380);
+  createAnimal(state, 'bird', 1760, 420);
+  createAnimal(state, 'bird', 520, 1620);
+  createAnimal(state, 'bird', 2220, 620);
+  createAnimal(state, 'bird', 880, 320);
 
   for (let i = 0; i < 120; i++) {
     state.rainDrops.push({
@@ -600,11 +627,265 @@ function setAgentTask(agent: Agent, taskType: TaskType, duration: number, target
   agent.activity = getConciseTaskLabel(taskType);
 }
 
-// Indica si la tarea actual del aldeano sigue teniendo un objetivo válido al que perseguir.
+function isSameBankOrBridge(state: Pick<SimulationState, 'bridge'>, agent: Pick<Agent, 'y'>, targetY: number): boolean {
+  if (isBridgePassable(state)) return true;
+  return (agent.y < RIVER_TOP_Y) === (targetY < RIVER_TOP_Y);
+}
+
 // Una parcela es alcanzable si está en la misma orilla del río que el aldeano, o si hay puente.
 function isFarmReachable(state: SimulationState, agent: Agent, farm: FarmPlot): boolean {
-  if (isBridgePassable(state)) return true;
-  return (farm.y < RIVER_TOP_Y) === (agent.y < RIVER_TOP_Y);
+  return isSameBankOrBridge(state, agent, farm.y);
+}
+
+function findReachableRepairTarget(
+  state: SimulationState,
+  agent: Pick<Agent, 'x' | 'y'>
+): { x: number; y: number } | null {
+  const special = state.specialBuildings.find(
+    (b) => (b.durability < 72 || b.maintenanceStatus !== 'ok') && isSameBankOrBridge(state, agent, b.y)
+  );
+  if (special) return { x: special.x, y: special.y };
+  const house = state.houses.find(
+    (h) => (h.durability < 72 || h.maintenanceStatus !== 'ok') && isSameBankOrBridge(state, agent, h.y)
+  );
+  if (house) return { x: house.x, y: house.y };
+  if (
+    state.plaza &&
+    ((state.plaza.durability ?? 100) < 72 || state.plaza.maintenanceStatus !== 'ok') &&
+    isSameBankOrBridge(state, agent, state.plaza.y)
+  ) {
+    return { x: state.plaza.x, y: state.plaza.y };
+  }
+  if (
+    state.bridge &&
+    (state.bridge.durability < 72 || state.bridge.maintenanceStatus !== 'ok')
+  ) {
+    return {
+      x: state.bridge.x,
+      y: agent.y < RIVER_TOP_Y ? RIVER_TOP_Y - 20 : RIVER_BOTTOM_Y + 20,
+    };
+  }
+  return null;
+}
+
+function findReachableTradeShop(state: SimulationState, agent: Agent) {
+  const assigned =
+    agent.assignedBuildingId !== null
+      ? state.specialBuildings.find(
+          (b) => b.id === agent.assignedBuildingId && b.isOperational && isSameBankOrBridge(state, agent, b.y)
+        )
+      : null;
+  if (assigned) return assigned;
+
+  const operationalOnBank = (type: SimulationState['specialBuildings'][number]['type']) =>
+    state.specialBuildings.find(
+      (b) => b.type === type && b.isOperational && isSameBankOrBridge(state, agent, b.y)
+    );
+
+  if (agent.job === 'Banquero') {
+    const b = operationalOnBank('bank');
+    if (b) return b;
+  } else if (agent.job === 'Panadero') {
+    const b = operationalOnBank('bakery');
+    if (b) return b;
+  } else if (agent.job === 'Herrero') {
+    const b = operationalOnBank('forge');
+    if (b) return b;
+  } else if (agent.job === 'Boticario') {
+    const b = operationalOnBank('apothecary');
+    if (b) return b;
+  } else if (agent.job === 'Carpintero') {
+    const b = operationalOnBank('carpentry');
+    if (b) return b;
+  }
+
+  return (
+    operationalOnBank('market') ??
+    operationalOnBank('bank') ??
+    operationalOnBank('bakery') ??
+    operationalOnBank('carpentry') ??
+    operationalOnBank('forge') ??
+    operationalOnBank('apothecary') ??
+    null
+  );
+}
+
+function getTaskDestination(
+  state: SimulationState,
+  agent: Agent
+): { x: number; y: number; arrivalRadius: number } | null {
+  switch (agent.taskType) {
+    case 'sleep': {
+      const house = state.houses.find((h) => h.id === agent.houseId);
+      return house && isSameBankOrBridge(state, agent, house.y + 12)
+        ? { x: house.x, y: house.y + 12, arrivalRadius: 22 }
+        : null;
+    }
+    case 'extinguish_fire': {
+      const fire =
+        state.fires.find((f) => f.id === agent.taskTargetId && isSameBankOrBridge(state, agent, f.y)) ??
+        state.fires.find((f) => isSameBankOrBridge(state, agent, f.y));
+      return fire ? { x: fire.x, y: fire.y, arrivalRadius: 24 } : null;
+    }
+    case 'repair_building': {
+      const target = findReachableRepairTarget(state, agent);
+      return target ? { x: target.x, y: target.y, arrivalRadius: 26 } : null;
+    }
+    case 'caravan': {
+      const candidates = ['market', 'forge', 'general_depot'] as const;
+      for (const kind of candidates) {
+        const b = state.specialBuildings.find(
+          (item) => item.type === kind && item.isOperational && isSameBankOrBridge(state, agent, item.y + 10)
+        );
+        if (b) return { x: b.x, y: b.y + 10, arrivalRadius: 26 };
+      }
+      return null;
+    }
+    case 'deliver_materials': {
+      const builder =
+        (agent.taskTargetId !== null
+          ? state.agents.find((b) => b.id === agent.taskTargetId && b.job === 'Constructor' && !b.isChild)
+          : null) ?? state.agents.find((b) => b.id !== agent.id && b.job === 'Constructor' && !b.isChild);
+      return builder && isSameBankOrBridge(state, agent, builder.y)
+        ? { x: builder.x, y: builder.y, arrivalRadius: 26 }
+        : null;
+    }
+    case 'store_home': {
+      const rawHouse = state.houses.find((h) => h.id === agent.houseId);
+      const house = rawHouse && isSameBankOrBridge(state, agent, rawHouse.y + 10) ? rawHouse : null;
+      const depot =
+        state.specialBuildings.find(
+          (b) => b.type === 'general_depot' && b.isOperational && isSameBankOrBridge(state, agent, b.y + 10)
+        ) ?? null;
+      const goDepotFirst =
+        Boolean(depot) &&
+        getAgentSurplusConstructionMaterials(agent) >= 2 &&
+        agent.inv.food <= 2;
+      if (goDepotFirst && depot) return { x: depot.x, y: depot.y + 10, arrivalRadius: 24 };
+      if (house) return { x: house.x, y: house.y + 10, arrivalRadius: 24 };
+      if (depot) return { x: depot.x, y: depot.y + 10, arrivalRadius: 24 };
+      return null;
+    }
+    case 'craft_tools': {
+      const workshop =
+        state.specialBuildings.find(
+          (b) => b.type === 'forge' && b.isOperational && isSameBankOrBridge(state, agent, b.y + 10)
+        ) ??
+        state.specialBuildings.find(
+          (b) => b.type === 'carpentry' && b.isOperational && isSameBankOrBridge(state, agent, b.y + 10)
+        ) ??
+        null;
+      return workshop
+        ? { x: workshop.x, y: workshop.y + 10, arrivalRadius: 24 }
+        : { x: agent.x, y: agent.y, arrivalRadius: 24 };
+    }
+    case 'manage_building': {
+      const b = state.specialBuildings.find((item) => item.id === agent.assignedBuildingId);
+      if (!b || !b.isOperational || !isSameBankOrBridge(state, agent, b.y)) return null;
+      return b.type === 'dock'
+        ? { x: b.x + 14, y: b.y - 10, arrivalRadius: 26 }
+        : { x: b.x, y: b.y + 12, arrivalRadius: 26 };
+    }
+    case 'fish_river': {
+      const myDock =
+        state.specialBuildings.find(
+          (b) => b.type === 'dock' && b.isOperational && b.ownerId === agent.id && isSameBankOrBridge(state, agent, b.y)
+        ) ??
+        state.specialBuildings.find(
+          (b) => b.type === 'dock' && b.isOperational && b.ownerId === null && isSameBankOrBridge(state, agent, b.y)
+        );
+      if (myDock) return { x: myDock.x + 14, y: myDock.y - 10, arrivalRadius: 22 };
+      const bridgeX = isBridgePassable(state) ? state.bridge!.x : null;
+      const rawBankX = bridgeX ? bridgeX + 76 : clamp(agent.x, FOREST_MAX_X + 40, MOUNTAIN_MIN_X - 40);
+      const blockedByOtherDock = state.specialBuildings.some((b) => b.type === 'dock' && Math.abs(b.x - rawBankX) < 55);
+      const tx = blockedByOtherDock ? clamp(rawBankX + 120, FOREST_MAX_X + 40, MOUNTAIN_MIN_X - 40) : rawBankX;
+      const ty = agent.y < RIVER_TOP_Y ? RIVER_TOP_Y - 14 : RIVER_BOTTOM_Y + 14;
+      return { x: tx, y: ty, arrivalRadius: 22 };
+    }
+    case 'tend_livestock': {
+      const target = state.animals.find((a) => a.id === agent.taskTargetId);
+      return target && isSameBankOrBridge(state, agent, target.y)
+        ? { x: target.x, y: target.y, arrivalRadius: 22 }
+        : null;
+    }
+    case 'gather_food':
+    case 'gather_wood':
+    case 'gather_stone':
+    case 'gather_copper':
+    case 'gather_iron':
+    case 'gather_gold':
+    case 'gather_silver': {
+      const target = state.resources.find((r) => r.id === agent.taskTargetId);
+      return target && isResourceAccessibleForAgent(agent, target) && isSameBankOrBridge(state, agent, target.y)
+        ? { x: target.x, y: target.y, arrivalRadius: 14 }
+        : null;
+    }
+    case 'farm_crops': {
+      const farm = state.farms.find((f) => f.id === agent.taskTargetId) ?? state.farms[0];
+      return farm && isFarmReachable(state, agent, farm)
+        ? { x: farm.x, y: farm.y, arrivalRadius: 18 }
+        : null;
+    }
+    case 'build_house':
+    case 'upgrade_house':
+    case 'build_plaza':
+    case 'build_bridge':
+    case 'plant_farm':
+    case 'build_special': {
+      const ac = agent.activeConstruction;
+      if (!ac) return null;
+      if (ac.kind === 'bridge' && !isBridgePassable(state) && agent.y < RIVER_TOP_Y) {
+        return { x: ac.x, y: RIVER_TOP_Y - 26, arrivalRadius: 44 };
+      }
+      return { x: ac.x, y: ac.y, arrivalRadius: 44 };
+    }
+    case 'heal_other': {
+      const patient = state.agents.find((other) => other.id === agent.taskTargetId);
+      return patient && isSameBankOrBridge(state, agent, patient.y)
+        ? { x: patient.x, y: patient.y, arrivalRadius: 18 }
+        : null;
+    }
+    case 'research': {
+      const mentor = agent.mentorId !== null ? state.agents.find((m) => m.id === agent.mentorId) : null;
+      if (mentor && isSameBankOrBridge(state, agent, mentor.y)) {
+        return { x: mentor.x, y: mentor.y, arrivalRadius: 75 };
+      }
+      const uni = state.specialBuildings.find((b) => b.type === 'university' && b.isOperational);
+      const school = state.specialBuildings.find((b) => b.type === 'school' && b.isOperational);
+      const studyHall =
+        (uni && isSameBankOrBridge(state, agent, uni.y) ? uni : null) ??
+        (school && isSameBankOrBridge(state, agent, school.y) ? school : null);
+      if (studyHall) return { x: studyHall.x, y: studyHall.y, arrivalRadius: 75 };
+      if (state.plaza && isSameBankOrBridge(state, agent, state.plaza.y)) {
+        return { x: state.plaza.x, y: state.plaza.y, arrivalRadius: 75 };
+      }
+      return { x: agent.x, y: agent.y, arrivalRadius: 75 };
+    }
+    case 'trade': {
+      const coinNode =
+        agent.taskTargetId !== null
+          ? state.resources.find((r) => r.id === agent.taskTargetId && r.type === 'coins' && !r.depleted)
+          : null;
+      if (coinNode && isSameBankOrBridge(state, agent, coinNode.y)) {
+        return { x: coinNode.x, y: coinNode.y, arrivalRadius: 14 };
+      }
+      const shop = findReachableTradeShop(state, agent);
+      if (shop) return { x: shop.x, y: shop.y, arrivalRadius: 32 };
+      if (state.plaza && isSameBankOrBridge(state, agent, state.plaza.y)) {
+        return { x: state.plaza.x, y: state.plaza.y, arrivalRadius: 32 };
+      }
+      return null;
+    }
+    case 'socialize': {
+      if (agent.taskTargetId === null) return null;
+      const partner = state.agents.find((o) => o.id === agent.taskTargetId && o.id !== agent.id);
+      return partner && isSameBankOrBridge(state, agent, partner.y)
+        ? { x: partner.x, y: partner.y, arrivalRadius: 26 }
+        : null;
+    }
+    default:
+      return null;
+  }
 }
 
 function isTaskStillPursuable(state: SimulationState, agent: Agent): boolean {
@@ -617,7 +898,7 @@ function isTaskStillPursuable(state: SimulationState, agent: Agent): boolean {
     case 'gather_gold':
     case 'gather_silver': {
       const target = state.resources.find((r) => r.id === agent.taskTargetId);
-      return Boolean(target && isResourceAccessibleForAgent(agent, target));
+      return Boolean(target && isResourceAccessibleForAgent(agent, target) && isSameBankOrBridge(state, agent, target.y));
     }
     case 'farm_crops': {
       const farm = state.farms.find((f) => f.id === agent.taskTargetId);
@@ -632,6 +913,31 @@ function isTaskStillPursuable(state: SimulationState, agent: Agent): boolean {
     case 'plant_farm':
     case 'build_special':
       return Boolean(agent.activeConstruction);
+    case 'research': {
+      const dest = getTaskDestination(state, agent);
+      return Boolean(dest && Math.hypot(dest.x - agent.x, dest.y - agent.y) > 70);
+    }
+    case 'sleep':
+    case 'extinguish_fire':
+    case 'repair_building':
+    case 'caravan':
+    case 'deliver_materials':
+    case 'store_home':
+    case 'craft_tools':
+    case 'manage_building':
+    case 'tend_livestock':
+    case 'heal_other': {
+      const patient = state.agents.find((other) => other.id === agent.taskTargetId);
+      if (!patient || !isSameBankOrBridge(state, agent, patient.y)) return false;
+      const totalMin = state.day * 1440 + state.minute;
+      if ((agentHealCooldownUntil.get(patient.id) ?? 0) > totalMin) return false;
+      return patient.isSick
+        ? !patient.illness?.incurable || patient.health < 70 || patient.happiness < 80
+        : patient.health < 65;
+    }
+    case 'trade':
+    case 'socialize':
+      return getTaskDestination(state, agent) !== null;
     default:
       return false;
   }
@@ -641,9 +947,9 @@ function isTaskStillPursuable(state: SimulationState, agent: Agent): boolean {
 function shouldInterruptTask(state: SimulationState, agent: Agent, isNight: boolean): boolean {
   if (agent.jailedDays > 0) return true;
   if (
-    state.fires.length > 0 &&
     !agent.isChild &&
-    (agent.education >= 24 || agent.job === 'Guardián' || agent.job === 'Comisario' || agent.job === 'Constructor')
+    (agent.education >= 24 || agent.job === 'Guardián' || agent.job === 'Comisario' || agent.job === 'Constructor') &&
+    state.fires.some((f) => isSameBankOrBridge(state, agent, f.y))
   ) {
     return true;
   }
@@ -654,7 +960,12 @@ function shouldInterruptTask(state: SimulationState, agent: Agent, isNight: bool
   ) {
     return true;
   }
-  if (canAgentRest(agent) && (isNight || agent.energy < 28 || (agent.isSick && agent.health < 55))) {
+  if (
+    house &&
+    canAgentRest(agent) &&
+    isSameBankOrBridge(state, agent, house.y + 12) &&
+    (isNight || agent.energy < 28 || (agent.isSick && agent.health < 55))
+  ) {
     return true;
   }
   return false;
@@ -851,16 +1162,21 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     return;
   }
 
-  const house = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
-  const depot = state.specialBuildings.find((b) => b.type === 'general_depot' && b.isOperational) ?? null;
+  const rawHouse = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
+  const house = rawHouse && isSameBankOrBridge(state, agent, rawHouse.y + 12) ? rawHouse : null;
+  const depot =
+    state.specialBuildings.find(
+      (b) => b.type === 'general_depot' && b.isOperational && isSameBankOrBridge(state, agent, b.y + 10)
+    ) ?? null;
 
-  // 0. Prioridad absoluta: combatir incendios si tiene criterio (Saber >= 25 o Guardián/Constructor)
+  // 0. Prioridad absoluta: combatir incendios alcanzables si tiene criterio (Saber >= 25 o Guardián/Constructor)
+  const reachableFire = state.fires.find((f) => isSameBankOrBridge(state, agent, f.y));
   if (
-    state.fires.length > 0 &&
+    reachableFire &&
     !agent.isChild &&
     (agent.education >= 24 || agent.job === 'Guardián' || agent.job === 'Comisario' || agent.job === 'Constructor')
   ) {
-    setAgentTask(agent, 'extinguish_fire', 34, state.fires[0].id);
+    setAgentTask(agent, 'extinguish_fire', 34, reachableFire.id);
     return;
   }
 
@@ -887,7 +1203,7 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
       setAgentTask(agent, 'eat', 18);
       return;
     }
-    if (house && withdrawResourceFromHouse(agent, house, 'food', 1) > 0) {
+    if (rawHouse && withdrawResourceFromHouse(agent, rawHouse, 'food', 1) > 0) {
       agent.inv.food -= 1;
       agent.hunger = Math.max(0, agent.hunger - 40);
       setAgentTask(agent, 'eat', 18);
@@ -905,9 +1221,9 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     agent.thought = 'Tomé medicina de la Botica y me recuperé.';
   }
 
-  // 3. Descanso Nocturno: ESTRICTAMENTE prohibido descansar sin casa
-  if (canAgentRest(agent) && (isNight || agent.energy < 28 || (agent.isSick && agent.health < 55))) {
-    setAgentTask(agent, 'sleep', isNight ? 46 : 38, agent.houseId);
+  // 3. Descanso Nocturno: ESTRICTAMENTE prohibido descansar sin casa alcanzable
+  if (house && canAgentRest(agent) && (isNight || agent.energy < 28 || (agent.isSick && agent.health < 55))) {
+    setAgentTask(agent, 'sleep', isNight ? 46 : 38, house.id);
     return;
   }
 
@@ -976,13 +1292,10 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     return;
   }
 
-  // 5. Reparación de edificios con desgaste o deuda de mantenimiento
-  const needsRepair =
-    state.houses.some((h) => h.durability < 72 || h.maintenanceStatus !== 'ok') ||
-    state.specialBuildings.some((b) => b.durability < 72 || b.maintenanceStatus !== 'ok') ||
-    (state.bridge !== null && (state.bridge.durability < 72 || state.bridge.maintenanceStatus !== 'ok'));
+  // 5. Reparación de edificios alcanzables con desgaste o deuda de mantenimiento
+  const repairTarget = findReachableRepairTarget(state, agent);
   if (
-    needsRepair &&
+    repairTarget &&
     !agent.isChild &&
     (agent.job === 'Carpintero' || agent.job === 'Constructor') &&
     hasEnoughBuilderOrDepotResources(state, agent, { wood: 1 })
@@ -1002,8 +1315,16 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     agent.inv.iron +
     forgesOp.reduce((acc, f) => acc + f.storage.iron, 0) +
     depotsOp.reduce((acc, d) => acc + d.storage.iron, 0);
+  const hasBlockedWorkshop =
+    state.specialBuildings.some(
+      (b) => (b.type === 'forge' || b.type === 'carpentry') && b.isOperational && !isSameBankOrBridge(state, agent, b.y)
+    ) &&
+    !state.specialBuildings.some(
+      (b) => (b.type === 'forge' || b.type === 'carpentry') && b.isOperational && isSameBankOrBridge(state, agent, b.y)
+    );
   if (
     !agent.isChild &&
+    !hasBlockedWorkshop &&
     agent.education >= 36 &&
     agent.toolsCount < 2 &&
     availCopper >= (PRODUCTION_INPUT_COSTS.forgeTool.copper ?? 1) &&
@@ -1014,21 +1335,23 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     return;
   }
 
-  // 7. Administrar el edificio propio/asignado SOLO si está operativo
+  // 7. Administrar el edificio propio/asignado SOLO si está operativo y alcanzable
   if (agent.assignedBuildingId !== null) {
     const assignedB = state.specialBuildings.find((b) => b.id === agent.assignedBuildingId);
-    if (assignedB && assignedB.isOperational && Math.random() < 0.55) {
+    if (assignedB && assignedB.isOperational && isSameBankOrBridge(state, agent, assignedB.y) && Math.random() < 0.55) {
       setAgentTask(agent, 'manage_building', 32, agent.assignedBuildingId);
       return;
     }
   }
 
-  // 8. Caravana a caballo si hay caballo libre y materias para mover
+  // 8. Caravana a caballo si hay caballo libre y destino alcanzable
   const hasHorse = state.animals.some((a) => a.type === 'horse' && a.riderId === null);
-  const hasMarketOrForge =
-    isBuildingOperational(state, 'market') ||
-    isBuildingOperational(state, 'forge') ||
-    isBuildingOperational(state, 'general_depot');
+  const hasMarketOrForge = state.specialBuildings.some(
+    (b) =>
+      b.isOperational &&
+      (b.type === 'market' || b.type === 'forge' || b.type === 'general_depot') &&
+      isSameBankOrBridge(state, agent, b.y)
+  );
   if (
     hasHorse &&
     hasMarketOrForge &&
@@ -1049,8 +1372,13 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     agent.hunger >= 44 ||
     (lowVillageFood && !agent.isChild && agent.job !== 'Constructor' && agent.job !== 'Curandero' && agent.inv.food < 2)
   ) {
-    const canUseAnyDock =
-      state.specialBuildings.some((b) => b.type === 'dock' && b.isOperational && (b.ownerId === agent.id || b.ownerId === null));
+    const canUseAnyDock = state.specialBuildings.some(
+      (b) =>
+        b.type === 'dock' &&
+        b.isOperational &&
+        (b.ownerId === agent.id || b.ownerId === null) &&
+        isSameBankOrBridge(state, agent, b.y)
+    );
     if (
       (canUseAnyDock || agent.job === 'Pescador') &&
       !isLawActive(state, 'ban_fishing') &&
@@ -1078,7 +1406,13 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
   }
 
   if (agent.job === 'Curandero' || agent.job === 'Boticario') {
-    const sickTarget = state.agents.find((other) => other.id !== agent.id && (other.isSick || other.health < 65));
+    const sickTarget = state.agents.find((other) => {
+      if (other.id === agent.id || !isSameBankOrBridge(state, agent, other.y)) return false;
+      if ((agentHealCooldownUntil.get(other.id) ?? 0) > totalMin) return false;
+      return other.isSick
+        ? !other.illness?.incurable || other.health < 70 || other.happiness < 80
+        : other.health < 65;
+    });
     if (sickTarget) {
       setAgentTask(agent, 'heal_other', 30, sickTarget.id);
       return;
@@ -1088,9 +1422,10 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
   if (agent.job === 'Agricultor') {
     const livestock = state.animals.find(
       (a) =>
-        (a.type === 'cow' && a.milkReady >= 70) ||
-        (a.type === 'sheep' && a.woolReady >= 70) ||
-        (a.type === 'chicken' && Math.random() < 0.4)
+        isSameBankOrBridge(state, agent, a.y) &&
+        ((a.type === 'cow' && a.milkReady >= 70) ||
+          (a.type === 'sheep' && a.woolReady >= 70) ||
+          (a.type === 'chicken' && Math.random() < 0.4))
     );
     if (livestock) {
       setAgentTask(agent, 'tend_livestock', 30, livestock.id);
@@ -1122,7 +1457,8 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
     }
     if (
       !isLawActive(state, 'ban_trade_wood') &&
-      (agent.inv.pineWood > 0 || agent.inv.mapleWood > 0 || agent.inv.oakWood > 0)
+      (agent.inv.pineWood > 0 || agent.inv.mapleWood > 0 || agent.inv.oakWood > 0) &&
+      (findReachableTradeShop(state, agent) !== null || (state.plaza !== null && isSameBankOrBridge(state, agent, state.plaza.y)))
     ) {
       setAgentTask(agent, 'trade', 30);
       return;
@@ -1130,12 +1466,13 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
   }
 
   if (
-    agent.job === 'Comerciante' ||
-    agent.job === 'Banquero' ||
-    agent.job === 'Panadero' ||
-    agent.job === 'Herrero' ||
-    agent.job === 'Artesano' ||
-    (state.policies.economyFocus && Math.random() < 0.32)
+    (agent.job === 'Comerciante' ||
+      agent.job === 'Banquero' ||
+      agent.job === 'Panadero' ||
+      agent.job === 'Herrero' ||
+      agent.job === 'Artesano' ||
+      (state.policies.economyFocus && Math.random() < 0.32)) &&
+    (findReachableTradeShop(state, agent) !== null || (state.plaza !== null && isSameBankOrBridge(state, agent, state.plaza.y)))
   ) {
     setAgentTask(agent, 'trade', 30);
     return;
@@ -1310,47 +1647,184 @@ function chooseNextTask(state: SimulationState, agent: Agent, isNight = false): 
   setAgentTask(agent, 'idle', 20);
 }
 
+interface BlockingRect {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function findBlockingRectForVillagerMove(
+  state: SimulationState | undefined,
+  x: number,
+  y: number,
+  tx: number,
+  ty: number
+): BlockingRect | null {
+  if (!state) return null;
+  if (isPointInGraveyard(state, x, y, 4)) {
+    const gy = ensureGraveyardZone(state);
+    return {
+      minX: gy.x - 4,
+      maxX: gy.x + gy.width + 4,
+      minY: gy.y - 4,
+      maxY: gy.y + gy.height + 4,
+    };
+  }
+
+  // Evitar chocar contra edificios/granjas ajenos al destino actual, eximiendo el edificio objetivo cercano a (tx, ty)
+  const pad = 2;
+  for (const h of state.houses) {
+    if (Math.hypot(h.x - tx, h.y - ty) <= 52) continue;
+    const b = getHouseObstacleBounds(h, pad);
+    if (x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY) return b;
+  }
+  for (const f of state.farms) {
+    if (Math.hypot(f.x - tx, f.y - ty) <= 52) continue;
+    const b = getFarmObstacleBounds(f, pad);
+    if (x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY) return b;
+  }
+  for (const sb of state.specialBuildings) {
+    if (Math.hypot(sb.x - tx, sb.y - ty) <= 56) continue;
+    const b = getSpecialBuildingObstacleBounds(sb, pad);
+    if (x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY) return b;
+  }
+  return null;
+}
+
+function isBlockedForVillagerMove(
+  state: SimulationState | undefined,
+  x: number,
+  y: number,
+  tx: number,
+  ty: number,
+  bridgeX: number | null
+): boolean {
+  if (isPointInRiverWater(x, y, bridgeX)) return true;
+  return findBlockingRectForVillagerMove(state, x, y, tx, ty) !== null;
+}
+
 function moveTowards(
   agent: Agent,
   tx: number,
   ty: number,
   speed: number,
   dt: number,
-  bridgeX: number | null
+  bridgeX: number | null,
+  state?: SimulationState
 ): number {
+  const finalDist = Math.hypot(tx - agent.x, ty - agent.y);
+  if (finalDist <= 4) {
+    return finalDist;
+  }
+
   let targetX = tx;
   let targetY = ty;
 
+  const safeNorthY = RIVER_TOP_Y - 12;
+  const safeSouthY = RIVER_BOTTOM_Y + 12;
+  const inRiverBand = (y: number) => y >= RIVER_TOP_Y - 8 && y <= RIVER_BOTTOM_Y + 8;
   const agentNorth = agent.y < RIVER_TOP_Y;
   const agentSouth = agent.y > RIVER_BOTTOM_Y;
   const destNorth = ty < RIVER_TOP_Y;
   const destSouth = ty > RIVER_BOTTOM_Y;
+  const crossingRiver =
+    (agentNorth && destSouth) ||
+    (agentSouth && destNorth) ||
+    (inRiverBand(agent.y) && !inRiverBand(ty));
 
-  if ((agentNorth && destSouth) || (agentSouth && destNorth)) {
+  if (crossingRiver) {
     if (bridgeX !== null) {
-      if (Math.abs(agent.x - bridgeX) > 20) {
+      const alignHalf = Math.max(12, BRIDGE_HALF_WIDTH - 16);
+      if (Math.abs(agent.x - bridgeX) > alignHalf && !inRiverBand(agent.y)) {
         targetX = bridgeX;
-        targetY = agentNorth ? RIVER_TOP_Y - 6 : RIVER_BOTTOM_Y + 6;
+        targetY = agent.y < (RIVER_TOP_Y + RIVER_BOTTOM_Y) / 2 ? safeNorthY : safeSouthY;
       } else {
         targetX = bridgeX;
-        targetY = destSouth ? RIVER_BOTTOM_Y + 12 : RIVER_TOP_Y - 12;
+        targetY = ty >= (RIVER_TOP_Y + RIVER_BOTTOM_Y) / 2 ? safeSouthY : safeNorthY;
       }
     } else {
-      targetY = agentNorth ? RIVER_TOP_Y - 12 : RIVER_BOTTOM_Y + 12;
+      targetY = agent.y < (RIVER_TOP_Y + RIVER_BOTTOM_Y) / 2 ? Math.min(ty, safeNorthY) : Math.max(ty, safeSouthY);
     }
   }
 
   const dx = targetX - agent.x;
   const dy = targetY - agent.y;
   const stepDist = Math.hypot(dx, dy);
-  if (stepDist > 4) {
-    const nx = agent.x + (dx / stepDist) * speed * dt;
-    const ny = agent.y + (dy / stepDist) * speed * dt;
-    if (!isPointInRiverWater(nx, ny, bridgeX)) {
+  if (stepDist > 1.5) {
+    const moveStep = Math.min(stepDist, speed * dt);
+    const baseAngle = Math.atan2(dy, dx);
+    const nx = clamp(agent.x + Math.cos(baseAngle) * moveStep, 24, CANVAS_WIDTH - 24);
+    const ny = clamp(agent.y + Math.sin(baseAngle) * moveStep, NORTH_LAND_MIN_Y, CANVAS_HEIGHT - 24);
+
+    if (!isBlockedForVillagerMove(state, nx, ny, tx, ty, bridgeX)) {
       agent.x = nx;
       agent.y = ny;
-    } else if (bridgeX !== null) {
-      agent.x += (agent.x < bridgeX ? 1 : -1) * speed * dt;
+    } else {
+      const blockingRect = findBlockingRectForVillagerMove(state, nx, ny, tx, ty);
+      let detourX = targetX;
+      let detourY = targetY;
+      if (blockingRect) {
+        const margin = 6;
+        const leftX = Math.max(24, blockingRect.minX - margin);
+        const rightX = Math.min(CANVAS_WIDTH - 24, blockingRect.maxX + margin);
+        const topY = Math.max(
+          agent.y < RIVER_TOP_Y ? NORTH_LAND_MIN_Y : SAFE_LAND_MIN_Y,
+          blockingRect.minY - margin
+        );
+        const bottomY = Math.min(
+          agent.y < RIVER_TOP_Y ? NORTH_LAND_MAX_Y : CANVAS_HEIGHT - 24,
+          blockingRect.maxY + margin
+        );
+
+        if (agent.x <= blockingRect.minX || agent.x >= blockingRect.maxX) {
+          const topCost = Math.abs(agent.y - topY) + Math.abs(targetY - topY);
+          const bottomCost = Math.abs(agent.y - bottomY) + Math.abs(targetY - bottomY);
+          const goTop = topCost < bottomCost || (Math.abs(topCost - bottomCost) < 1 && agent.id % 2 === 0);
+          detourX = agent.x <= blockingRect.minX ? leftX : rightX;
+          detourY = goTop ? topY : bottomY;
+        } else {
+          const leftCost = Math.abs(agent.x - leftX) + Math.abs(targetX - leftX);
+          const rightCost = Math.abs(agent.x - rightX) + Math.abs(targetX - rightX);
+          const goLeft = leftCost < rightCost || (Math.abs(leftCost - rightCost) < 1 && agent.id % 2 === 0);
+          detourX = goLeft ? leftX : rightX;
+          detourY = agent.y <= blockingRect.minY ? topY : bottomY;
+        }
+      }
+
+      const ddx = detourX - agent.x;
+      const ddy = detourY - agent.y;
+      const dLen = Math.hypot(ddx, ddy);
+      const detourAngle = dLen > 0.5 ? Math.atan2(ddy, ddx) : baseAngle;
+
+      const tryAngles = [
+        detourAngle,
+        baseAngle + Math.PI / 4,
+        baseAngle - Math.PI / 4,
+        baseAngle + Math.PI / 2,
+        baseAngle - Math.PI / 2,
+        baseAngle + (Math.PI * 3) / 4,
+        baseAngle - (Math.PI * 3) / 4,
+      ];
+
+      let stepped = false;
+      for (const ang of tryAngles) {
+        const cx = clamp(agent.x + Math.cos(ang) * moveStep, 24, CANVAS_WIDTH - 24);
+        const cy = clamp(agent.y + Math.sin(ang) * moveStep, NORTH_LAND_MIN_Y, CANVAS_HEIGHT - 24);
+        if (!isBlockedForVillagerMove(state, cx, cy, tx, ty, bridgeX)) {
+          agent.x = cx;
+          agent.y = cy;
+          stepped = true;
+          break;
+        }
+      }
+
+      if (!stepped && bridgeX !== null && inRiverBand(agent.y)) {
+        const towardCenterX = clamp(agent.x + Math.sign(bridgeX - agent.x) * moveStep, 24, CANVAS_WIDTH - 24);
+        if (!isPointInRiverWater(towardCenterX, agent.y, bridgeX)) {
+          agent.x = towardCenterX;
+        }
+      }
     }
     agent.walkFrame += 0.16 * dt;
   }
@@ -1419,7 +1893,7 @@ function tickAnimals(state: SimulationState, dt: number): void {
   const hasOperationalSchool = isBuildingOperational(state, 'school');
 
   // La renovación del cardumen tarda exactamente 3 días de juego (gestionada en tickSimulation)
-  const desiredVisualFish = Math.min(8, Math.ceil(state.riverFishStock / 2));
+  const desiredVisualFish = Math.min(14, Math.ceil(state.riverFishStock / 1.3));
   if (fishCount < desiredVisualFish && state.riverFishStock > 0 && Math.random() < 0.03 * state.speed) {
     createAnimal(state, 'fish');
   }
@@ -1823,30 +2297,50 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
   const currentBridgeX = isBridgePassable(state) ? state.bridge!.x : null;
 
   for (const agent of state.agents) {
-    // Desatasco: si un aldeano no se mueve durante varios ticks (sin dormir ni estar ocioso a propósito),
-    // fuerza la re-evaluación de su tarea y lo empuja a un lugar despejado.
+    // Desatasco por ventana de desplazamiento: ignora agentes en reposo o ya dentro del radio del edificio/objetivo.
+    const activeDest = getTaskDestination(state, agent);
+    const atDestination =
+      activeDest !== null &&
+      Math.hypot(activeDest.x - agent.x, activeDest.y - agent.y) <= activeDest.arrivalRadius;
     const prevPos = agentLastPositions.get(agent.id);
     if (prevPos) {
-      const moved = Math.hypot(agent.x - prevPos.x, agent.y - prevPos.y) >= 1.5;
-      if (!moved && agent.taskType !== 'sleep' && agent.taskType !== 'idle') {
-        prevPos.stuckTicks += 1;
+      if (agent.taskType === 'sleep' || agent.taskType === 'idle' || agent.taskType === 'eat' || atDestination) {
+        prevPos.anchorX = agent.x;
+        prevPos.anchorY = agent.y;
+        prevPos.windowTicks = 0;
+        prevPos.stuckTicks = 0;
       } else {
-        prevPos.stuckTicks = 0;
-      }
-      prevPos.x = agent.x;
-      prevPos.y = agent.y;
-      if (prevPos.stuckTicks >= 8) {
-        prevPos.stuckTicks = 0;
-        agent.taskTimer = 0;
-        agent.thought = 'No avanzo; buscaré otra tarea o camino.';
-        const spot = findNearestClearGroundSpot(state, agent.x, agent.y, 14, true);
-        if (Math.hypot(spot.x - agent.x, spot.y - agent.y) < 44) {
-          agent.x = spot.x;
-          agent.y = spot.y;
+        prevPos.windowTicks += 1;
+        const netMoved = Math.hypot(agent.x - prevPos.anchorX, agent.y - prevPos.anchorY);
+        if (netMoved >= 6) {
+          prevPos.anchorX = agent.x;
+          prevPos.anchorY = agent.y;
+          prevPos.windowTicks = 0;
+          prevPos.stuckTicks = 0;
+        } else if (prevPos.windowTicks >= 30) {
+          prevPos.windowTicks = 0;
+          prevPos.anchorX = agent.x;
+          prevPos.anchorY = agent.y;
+          prevPos.stuckTicks += 1;
+          if (prevPos.stuckTicks === 1) {
+            const spot = findNearestClearGroundSpot(state, agent.x, agent.y, 12, true);
+            const distSpot = Math.hypot(spot.x - agent.x, spot.y - agent.y);
+            if (distSpot > 2 && distSpot < 32 && !isPointInRiverWater(spot.x, spot.y, currentBridgeX)) {
+              agent.x = spot.x;
+              agent.y = spot.y;
+              prevPos.anchorX = spot.x;
+              prevPos.anchorY = spot.y;
+            }
+          } else if (prevPos.stuckTicks >= 2) {
+            prevPos.stuckTicks = 0;
+            agent.taskTimer = 0;
+            agent.taskTargetId = null;
+            agent.thought = 'No avanzo; buscaré otra tarea o camino.';
+          }
         }
       }
     } else {
-      agentLastPositions.set(agent.id, { x: agent.x, y: agent.y, stuckTicks: 0 });
+      agentLastPositions.set(agent.id, { anchorX: agent.x, anchorY: agent.y, windowTicks: 0, stuckTicks: 0 });
     }
 
     const onLitRoad = isNearRoad(state.roads, agent.x, agent.y);
@@ -1931,21 +2425,28 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
     const workMult = getEmotionWorkMultiplier(agent.emotion) * getTraitWorkMultiplier(agent);
     agent.taskTimer -= dt * workMult;
     const aiDirectedNow = (agent.aiDirectiveUntilMinute ?? 0) > totalElapsedGameMinutes;
+    const sleepHouse = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
     if (
       isNight &&
       agent.taskType !== 'sleep' &&
       agent.taskType !== 'eat' &&
+      sleepHouse &&
       canAgentRest(agent) &&
+      isSameBankOrBridge(state, agent, sleepHouse.y + 12) &&
       (!aiDirectedNow || agent.energy < 25)
     ) {
       agent.taskTimer = 0;
     }
     if (agent.taskTimer <= 0) {
       const commitTicks = agent.taskCommitTicks ?? 0;
+      const destNow = getTaskDestination(state, agent);
+      const stillTraveling =
+        destNow !== null && Math.hypot(destNow.x - agent.x, destNow.y - agent.y) > destNow.arrivalRadius;
+      const maxCommitTicks = stillTraveling ? 30 : 6;
       if (
         !shouldInterruptTask(state, agent, isNight) &&
         isTaskStillPursuable(state, agent) &&
-        commitTicks < 6
+        commitTicks < maxCommitTicks
       ) {
         agent.taskCommitTicks = commitTicks + 1;
         agent.taskTimer = 28;
@@ -1973,12 +2474,12 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
     switch (agent.taskType) {
       case 'sleep': {
         const house = state.houses.find((h) => h.id === agent.houseId);
-        if (!house) {
-          // Sin casa NO puede descansar
+        if (!house || !isSameBankOrBridge(state, agent, house.y + 12)) {
+          // Sin casa alcanzable NO puede descansar
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, house.x, house.y + 12, moveSpeed, dt, currentBridgeX);
+        const dist = moveTowards(agent, house.x, house.y + 12, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 22) {
           if (agent.mountedHorseId !== null) {
             const horse = state.animals.find((a) => a.id === agent.mountedHorseId);
@@ -2008,12 +2509,14 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         break;
       }
       case 'extinguish_fire': {
-        const fire = state.fires.find((f) => f.id === agent.taskTargetId) ?? state.fires[0];
+        const fire =
+          state.fires.find((f) => f.id === agent.taskTargetId && isSameBankOrBridge(state, agent, f.y)) ??
+          state.fires.find((f) => isSameBankOrBridge(state, agent, f.y));
         if (!fire) {
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, fire.x, fire.y, moveSpeed * 1.15, dt, currentBridgeX);
+        const dist = moveTowards(agent, fire.x, fire.y, moveSpeed * 1.15, dt, currentBridgeX, state);
         if (dist <= 24) {
           extinguishFire(state, fire.id, agent);
           agent.taskTimer = 0;
@@ -2021,11 +2524,12 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         break;
       }
       case 'repair_building': {
-        const damagedHouse = state.houses.find((h) => h.durability < 75);
-        const damagedSpecial = state.specialBuildings.find((b) => b.durability < 75);
-        const tx = damagedSpecial ? damagedSpecial.x : damagedHouse ? damagedHouse.x : agent.x;
-        const ty = damagedSpecial ? damagedSpecial.y : damagedHouse ? damagedHouse.y : agent.y;
-        const dist = moveTowards(agent, tx, ty, moveSpeed, dt, currentBridgeX);
+        const repairSpot = findReachableRepairTarget(state, agent);
+        if (!repairSpot) {
+          agent.taskTimer = 0;
+          break;
+        }
+        const dist = moveTowards(agent, repairSpot.x, repairSpot.y, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 26 && agent.taskTimer <= 6) {
           const repCount = repairDamagedStructures(state, agent);
           if (repCount > 0) {
@@ -2036,12 +2540,12 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         break;
       }
       case 'caravan': {
-        const targetDest = market ?? forge ?? depot;
+        const targetDest = [market, forge, depot].find((b) => b && isSameBankOrBridge(state, agent, b.y + 10));
         if (!targetDest) {
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, targetDest.x, targetDest.y + 10, moveSpeed * 1.1, dt, currentBridgeX);
+        const dist = moveTowards(agent, targetDest.x, targetDest.y + 10, moveSpeed * 1.1, dt, currentBridgeX, state);
         if (dist <= 26 && agent.taskTimer <= 6) {
           if (depot) depositMaterialsToBuilding(agent, depot, 'surplus');
           const gain = mintBackedCoins(state, 5);
@@ -2058,11 +2562,11 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
             ? state.agents.find((b) => b.id === agent.taskTargetId && b.job === 'Constructor' && !b.isChild)
             : null) ??
           state.agents.find((b) => b.id !== agent.id && b.job === 'Constructor' && !b.isChild);
-        if (!builder) {
+        if (!builder || !isSameBankOrBridge(state, agent, builder.y)) {
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, builder.x, builder.y, moveSpeed * 1.05, dt, currentBridgeX);
+        const dist = moveTowards(agent, builder.x, builder.y, moveSpeed * 1.05, dt, currentBridgeX, state);
         if (dist <= 26) {
           const moved = transferMaterialsToConstructor(state, agent, builder);
           if (moved > 0) {
@@ -2075,22 +2579,24 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         break;
       }
       case 'store_home': {
-        const house = state.houses.find((h) => h.id === agent.houseId);
+        const rawHouse = state.houses.find((h) => h.id === agent.houseId);
+        const house = rawHouse && isSameBankOrBridge(state, agent, rawHouse.y + 10) ? rawHouse : null;
+        const reachDepot = depot && isSameBankOrBridge(state, agent, depot.y + 10) ? depot : null;
         const goDepotFirst =
-          Boolean(depot) &&
+          Boolean(reachDepot) &&
           getAgentSurplusConstructionMaterials(agent) >= 2 &&
           agent.inv.food <= 2;
-        const destX = goDepotFirst && depot ? depot.x : house ? house.x : depot ? depot.x : agent.x;
-        const destY = goDepotFirst && depot ? depot.y + 10 : house ? house.y + 10 : depot ? depot.y + 10 : agent.y;
-        if (!house && !depot) {
+        const destX = goDepotFirst && reachDepot ? reachDepot.x : house ? house.x : reachDepot ? reachDepot.x : agent.x;
+        const destY = goDepotFirst && reachDepot ? reachDepot.y + 10 : house ? house.y + 10 : reachDepot ? reachDepot.y + 10 : agent.y;
+        if (!house && !reachDepot) {
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, destX, destY, moveSpeed, dt, currentBridgeX);
+        const dist = moveTowards(agent, destX, destY, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 24) {
           let moved = 0;
-          if (house) moved += depositResourcesToHouse(agent, house, 'surplus', depot);
-          else if (depot) moved += depositMaterialsToBuilding(agent, depot, 'surplus');
+          if (house) moved += depositResourcesToHouse(agent, house, 'surplus', reachDepot);
+          else if (reachDepot) moved += depositMaterialsToBuilding(agent, reachDepot, 'surplus');
           if (moved > 0) {
             agent.thought = `Resguardé ${moved} bienes en mi hogar y el Depósito.`;
           }
@@ -2099,10 +2605,12 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         break;
       }
       case 'craft_tools': {
-        const targetWorkshop = forge ?? carpentry;
+        const candidateWorkshop = forge ?? carpentry;
+        const targetWorkshop =
+          candidateWorkshop && isSameBankOrBridge(state, agent, candidateWorkshop.y + 10) ? candidateWorkshop : null;
         const tx = targetWorkshop ? targetWorkshop.x : agent.x;
         const ty = targetWorkshop ? targetWorkshop.y + 10 : agent.y;
-        const dist = targetWorkshop ? moveTowards(agent, tx, ty, moveSpeed, dt, currentBridgeX) : 0;
+        const dist = targetWorkshop ? moveTowards(agent, tx, ty, moveSpeed, dt, currentBridgeX, state) : 0;
         if (dist <= 24 && agent.taskTimer <= 5) {
           if ((agent.energy < 38 || agent.education < 35) && state.fires.length < 3 && Math.random() < 0.04) {
             spawnFire(state, agent.x, agent.y, `Error accidental de ${agent.name} en la forja`, targetWorkshop ? 'special' : 'forest', targetWorkshop?.id);
@@ -2115,7 +2623,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       }
       case 'manage_building': {
         const b = state.specialBuildings.find((item) => item.id === agent.assignedBuildingId);
-        if (!b) {
+        if (!b || !isSameBankOrBridge(state, agent, b.y)) {
           agent.taskTimer = 0;
           break;
         }
@@ -2127,7 +2635,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         }
         const targetX = b.type === 'dock' ? b.x + 14 : b.x;
         const targetY = b.type === 'dock' ? b.y - 10 : b.y + 12;
-        const dist = moveTowards(agent, targetX, targetY, moveSpeed, dt, currentBridgeX);
+        const dist = moveTowards(agent, targetX, targetY, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 26 && agent.taskTimer <= 5) {
           const eff = b.efficiencyMultiplier ?? 1;
           if (!b.isOperational || eff <= 0) {
@@ -2182,16 +2690,20 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           agent.taskTimer = 0;
           break;
         }
-        // Respetar dueño exclusivo: si existe un muelle con dueño ajeno y no hay muelle libre, pesca en ribera alejada sin bono de muelle
+        // Respetar dueño exclusivo: si existe un muelle alcanzable libre/propio úsalo, si no pesca en su propia ribera
         const myDock =
-          state.specialBuildings.find((b) => b.type === 'dock' && b.isOperational && b.ownerId === agent.id) ??
-          state.specialBuildings.find((b) => b.type === 'dock' && b.isOperational && b.ownerId === null);
+          state.specialBuildings.find(
+            (b) => b.type === 'dock' && b.isOperational && b.ownerId === agent.id && isSameBankOrBridge(state, agent, b.y)
+          ) ??
+          state.specialBuildings.find(
+            (b) => b.type === 'dock' && b.isOperational && b.ownerId === null && isSameBankOrBridge(state, agent, b.y)
+          );
         const rawBankX = currentBridgeX ? currentBridgeX + 76 : clamp(agent.x, FOREST_MAX_X + 40, MOUNTAIN_MIN_X - 40);
         const blockedByOtherDock =
           !myDock && state.specialBuildings.some((b) => b.type === 'dock' && Math.abs(b.x - rawBankX) < 55);
         const tx = myDock ? myDock.x + 14 : blockedByOtherDock ? clamp(rawBankX + 120, FOREST_MAX_X + 40, MOUNTAIN_MIN_X - 40) : rawBankX;
-        const ty = myDock ? myDock.y - 10 : RIVER_BOTTOM_Y + 14;
-        const dist = moveTowards(agent, tx, ty, moveSpeed, dt, currentBridgeX);
+        const ty = myDock ? myDock.y - 10 : agent.y < RIVER_TOP_Y ? RIVER_TOP_Y - 14 : RIVER_BOTTOM_Y + 14;
+        const dist = moveTowards(agent, tx, ty, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 22 && agent.taskTimer <= 6) {
           if (state.riverFishStock <= 0) {
             agent.thought = 'El río quedó sin peces; hay que dejar descansar el cauce.';
@@ -2226,11 +2738,11 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       }
       case 'tend_livestock': {
         const target = state.animals.find((a) => a.id === agent.taskTargetId);
-        if (!target) {
+        if (!target || !isSameBankOrBridge(state, agent, target.y)) {
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, target.x, target.y, moveSpeed, dt, currentBridgeX);
+        const dist = moveTowards(agent, target.x, target.y, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 22) {
           if (target.type === 'cow' && target.milkReady >= 50) {
             target.milkReady = 0;
@@ -2263,7 +2775,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       case 'gather_gold':
       case 'gather_silver': {
         const target = state.resources.find((r) => r.id === agent.taskTargetId);
-        if (!target || !isResourceAccessibleForAgent(agent, target)) {
+        if (!target || !isResourceAccessibleForAgent(agent, target) || !isSameBankOrBridge(state, agent, target.y)) {
           agent.taskTimer = 0;
           break;
         }
@@ -2272,7 +2784,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, target.x, target.y, moveSpeed, dt, currentBridgeX);
+        const dist = moveTowards(agent, target.x, target.y, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 14) {
           const bonusYield = Math.max(1, Math.round((agent.toolsCount > 0 ? 2 : 1) * prodMult));
           target.amount = Math.max(0, target.amount - 1);
@@ -2343,11 +2855,11 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       }
       case 'farm_crops': {
         const plot = state.farms.find((f) => f.id === agent.taskTargetId) ?? state.farms[0];
-        if (!plot) {
+        if (!plot || !isFarmReachable(state, agent, plot)) {
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, plot.x, plot.y, moveSpeed, dt, currentBridgeX);
+        const dist = moveTowards(agent, plot.x, plot.y, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 18) {
           if (plot.growth >= 90) {
             plot.growth = 15;
@@ -2386,7 +2898,9 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, ac.x, ac.y, moveSpeed, dt, currentBridgeX);
+        const workX = ac.x;
+        const workY = ac.kind === 'bridge' && currentBridgeX === null && agent.y < RIVER_TOP_Y ? RIVER_TOP_Y - 26 : ac.y;
+        const dist = moveTowards(agent, workX, workY, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 44) {
           const cMode = state.divineMultipliers?.constructionMode ?? 'normal';
           const buildRate = cMode === 'instant' ? ac.totalDuration : cMode === 'accelerated' ? 2.8 : 1;
@@ -2409,11 +2923,11 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
       }
       case 'heal_other': {
         const patient = state.agents.find((other) => other.id === agent.taskTargetId);
-        if (!patient) {
+        if (!patient || !isSameBankOrBridge(state, agent, patient.y)) {
           agent.taskTimer = 0;
           break;
         }
-        const dist = moveTowards(agent, patient.x, patient.y, moveSpeed, dt, currentBridgeX);
+        const dist = moveTowards(agent, patient.x, patient.y, moveSpeed, dt, currentBridgeX, state);
         if (dist <= 18) {
           if (patient.illness?.incurable) {
             patient.happiness = clamp(patient.happiness + 6, 0, 100);
@@ -2441,22 +2955,30 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
               patient.thought = 'Necesito medicina de la Botica para curarme completamente.';
             }
           }
+          agentHealCooldownUntil.set(patient.id, totalElapsedGameMinutes + 180);
           agent.coins += mintBackedCoins(state, 5);
           advanceJobMastery(agent, 'Curandero', 4);
           agent.education = clamp(agent.education + 0.8, 0, 100);
           syncAgentSkills(agent);
           state.knowledge += 3;
           addLog(state, `${agent.name} atendió a ${patient.name}.`, 'emerald');
+          agent.taskType = 'idle';
+          agent.taskTargetId = null;
+          agent.taskCommitTicks = 0;
           agent.taskTimer = 0;
         }
         break;
       }
       case 'research': {
-        const mentor = agent.mentorId !== null ? state.agents.find((m) => m.id === agent.mentorId) : null;
-        const studyHall = universityBuilding ?? schoolBuilding;
-        const tx = mentor ? mentor.x : studyHall ? studyHall.x : state.plaza ? state.plaza.x : agent.x;
-        const ty = mentor ? mentor.y : studyHall ? studyHall.y : state.plaza ? state.plaza.y : agent.y;
-        const dist = moveTowards(agent, tx, ty, moveSpeed * 0.85, dt, currentBridgeX);
+        const rawMentor = agent.mentorId !== null ? state.agents.find((m) => m.id === agent.mentorId) : null;
+        const mentor = rawMentor && isSameBankOrBridge(state, agent, rawMentor.y) ? rawMentor : null;
+        const studyHall =
+          (universityBuilding && isSameBankOrBridge(state, agent, universityBuilding.y) ? universityBuilding : null) ??
+          (schoolBuilding && isSameBankOrBridge(state, agent, schoolBuilding.y) ? schoolBuilding : null);
+        const reachablePlaza = state.plaza && isSameBankOrBridge(state, agent, state.plaza.y) ? state.plaza : null;
+        const tx = mentor ? mentor.x : studyHall ? studyHall.x : reachablePlaza ? reachablePlaza.x : agent.x;
+        const ty = mentor ? mentor.y : studyHall ? studyHall.y : reachablePlaza ? reachablePlaza.y : agent.y;
+        const dist = moveTowards(agent, tx, ty, moveSpeed * 0.85, dt, currentBridgeX, state);
         if (dist <= 75) {
           const mentorBoost = mentor ? 1.5 : 1;
           const hallEff = studyHall ? studyHall.efficiencyMultiplier ?? 1 : 1;
@@ -2480,8 +3002,8 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           agent.taskTargetId !== null
             ? state.resources.find((r) => r.id === agent.taskTargetId && r.type === 'coins' && !r.depleted)
             : null;
-        if (coinNode) {
-          const cdist = moveTowards(agent, coinNode.x, coinNode.y, moveSpeed, dt, currentBridgeX);
+        if (coinNode && isSameBankOrBridge(state, agent, coinNode.y)) {
+          const cdist = moveTowards(agent, coinNode.x, coinNode.y, moveSpeed, dt, currentBridgeX, state);
           if (cdist <= 14) {
             coinNode.amount = Math.max(0, coinNode.amount - 1);
             const gained = mintBackedCoins(state, 5);
@@ -2494,28 +3016,15 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
           }
           break;
         }
-        const preferredShop =
-          (agent.assignedBuildingId !== null
-            ? state.specialBuildings.find((b) => b.id === agent.assignedBuildingId && b.isOperational)
-            : null) ??
-          (agent.job === 'Banquero' && bankBuilding
-            ? bankBuilding
-            : agent.job === 'Panadero' && bakery
-              ? bakery
-              : agent.job === 'Herrero' && forge
-                ? forge
-                : agent.job === 'Boticario' && apothecary
-                  ? apothecary
-                  : agent.job === 'Carpintero' && carpentry
-                    ? carpentry
-                    : market ?? bankBuilding ?? bakery ?? carpentry ?? forge ?? apothecary);
-        if (!preferredShop && !state.plaza) {
+        const preferredShop = findReachableTradeShop(state, agent);
+        const reachablePlaza = state.plaza && isSameBankOrBridge(state, agent, state.plaza.y) ? state.plaza : null;
+        if (!preferredShop && !reachablePlaza) {
           agent.taskTimer = 0;
           break;
         }
-        const tx = preferredShop ? preferredShop.x : state.plaza!.x;
-        const ty = preferredShop ? preferredShop.y : state.plaza!.y;
-        const dist = moveTowards(agent, tx, ty, moveSpeed * 0.9, dt, currentBridgeX);
+        const tx = preferredShop ? preferredShop.x : reachablePlaza!.x;
+        const ty = preferredShop ? preferredShop.y : reachablePlaza!.y;
+        const dist = moveTowards(agent, tx, ty, moveSpeed * 0.9, dt, currentBridgeX, state);
         if (dist <= 32 && agent.taskTimer <= 6) {
           const eff = preferredShop ? preferredShop.efficiencyMultiplier ?? 1 : 1;
           const competitors = preferredShop ? getCompetingBuildingCount(state, preferredShop.type) : 1;
@@ -2668,7 +3177,11 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
             ? state.agents.find((o) => o.id === agent.taskTargetId && o.id !== agent.id)
             : null;
         if (targetPartner) {
-          const sdist = moveTowards(agent, targetPartner.x, targetPartner.y, moveSpeed * 0.95, dt, currentBridgeX);
+          if (!isSameBankOrBridge(state, agent, targetPartner.y)) {
+            agent.taskTimer = 0;
+            break;
+          }
+          const sdist = moveTowards(agent, targetPartner.x, targetPartner.y, moveSpeed * 0.95, dt, currentBridgeX, state);
           if (sdist <= 26) {
             if (
               !agent.isChild &&
@@ -2695,16 +3208,16 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         const homeAnchorS = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
         const anchorXS = stayNorthS
           ? WORLD_CENTER_X
-          : homeAnchorS && agent.id % 2 === 0
+          : homeAnchorS && agent.id % 2 === 0 && isSameBankOrBridge(state, agent, homeAnchorS.y)
             ? homeAnchorS.x
-            : state.plaza
+            : state.plaza && isSameBankOrBridge(state, agent, state.plaza.y)
               ? state.plaza.x
               : WORLD_CENTER_X;
         const anchorYS = stayNorthS
           ? NORTH_CENTER_Y
-          : homeAnchorS && agent.id % 2 === 0
+          : homeAnchorS && agent.id % 2 === 0 && isSameBankOrBridge(state, agent, homeAnchorS.y)
             ? homeAnchorS.y + 18
-            : state.plaza
+            : state.plaza && isSameBankOrBridge(state, agent, state.plaza.y)
               ? state.plaza.y
               : SOUTH_CENTER_Y;
         const angleS = (agent.id * 2.39996 + state.minute * 0.008) % (Math.PI * 2);
@@ -2713,7 +3226,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         const tyS = stayNorthS
           ? clamp(anchorYS + Math.sin(angleS) * 75, NORTH_LAND_MIN_Y + 18, NORTH_LAND_MAX_Y - 18)
           : clamp(anchorYS + Math.sin(angleS) * (radiusS * 0.65), SAFE_LAND_MIN_Y + 18, CANVAS_HEIGHT - 44);
-        moveTowards(agent, txS, tyS, moveSpeed * 0.55, dt, currentBridgeX);
+        moveTowards(agent, txS, tyS, moveSpeed * 0.55, dt, currentBridgeX, state);
         break;
       }
       case 'idle':
@@ -2730,16 +3243,16 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         const homeAnchor = agent.houseId !== null ? state.houses.find((h) => h.id === agent.houseId) : null;
         const anchorX = stayNorth
           ? WORLD_CENTER_X
-          : homeAnchor && agent.id % 2 === 0
+          : homeAnchor && agent.id % 2 === 0 && isSameBankOrBridge(state, agent, homeAnchor.y)
             ? homeAnchor.x
-            : state.plaza
+            : state.plaza && isSameBankOrBridge(state, agent, state.plaza.y)
               ? state.plaza.x
               : WORLD_CENTER_X;
         const anchorY = stayNorth
           ? NORTH_CENTER_Y
-          : homeAnchor && agent.id % 2 === 0
+          : homeAnchor && agent.id % 2 === 0 && isSameBankOrBridge(state, agent, homeAnchor.y)
             ? homeAnchor.y + 18
-            : state.plaza
+            : state.plaza && isSameBankOrBridge(state, agent, state.plaza.y)
               ? state.plaza.y
               : SOUTH_CENTER_Y;
         const angle = (agent.id * 2.39996 + state.minute * 0.008) % (Math.PI * 2);
@@ -2748,7 +3261,7 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
         const ty = stayNorth
           ? clamp(anchorY + Math.sin(angle) * 75, NORTH_LAND_MIN_Y + 18, NORTH_LAND_MAX_Y - 18)
           : clamp(anchorY + Math.sin(angle) * (radius * 0.65), SAFE_LAND_MIN_Y + 18, CANVAS_HEIGHT - 44);
-        moveTowards(agent, tx, ty, moveSpeed * 0.55, dt, currentBridgeX);
+        moveTowards(agent, tx, ty, moveSpeed * 0.55, dt, currentBridgeX, state);
         break;
       }
     }
@@ -2766,8 +3279,15 @@ export function tickSimulation(state: SimulationState, elapsedSeconds = 1 / 60):
     }
     if (isPointInGraveyard(state, agent.x, agent.y, 2)) {
       const gy = ensureGraveyardZone(state);
-      if (agent.x < gy.x + gy.width * 0.5) agent.x = gy.x - 6;
-      else agent.y = Math.min(CANVAS_HEIGHT - 24, gy.y + gy.height + 6);
+      const dLeft = Math.abs(agent.x - gy.x);
+      const dRight = Math.abs(gy.x + gy.width - agent.x);
+      const dTop = Math.abs(agent.y - gy.y);
+      const dBottom = Math.abs(gy.y + gy.height - agent.y);
+      const minD = Math.min(dLeft, dRight, dTop, dBottom);
+      if (minD === dLeft) agent.x = Math.max(24, gy.x - 4);
+      else if (minD === dRight) agent.x = Math.min(CANVAS_WIDTH - 24, gy.x + gy.width + 4);
+      else if (minD === dTop) agent.y = Math.max(SAFE_LAND_MIN_Y, gy.y - 4);
+      else agent.y = Math.min(CANVAS_HEIGHT - 24, gy.y + gy.height + 4);
     }
 
     const hasNearbyPet = state.animals.some(

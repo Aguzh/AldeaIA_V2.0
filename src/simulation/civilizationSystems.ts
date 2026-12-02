@@ -12,7 +12,18 @@ import type {
   SimulationState,
   VillagePolitics,
 } from '../types/simulation';
-import { addLog, clamp, DAYS_PER_YEAR, electRepresentative, repairDamagedStructures } from './rules';
+import {
+  addLog,
+  clamp,
+  DAYS_PER_YEAR,
+  electRepresentative,
+  findNearestClearGroundSpot,
+  repairDamagedStructures,
+  RIVER_BOTTOM_Y,
+  RIVER_TOP_Y,
+  SOUTH_CENTER_Y,
+  WORLD_CENTER_X,
+} from './rules';
 
 export const ALL_PERSONALITY_TRAITS: PersonalityTrait[] = [
   'ambicioso',
@@ -628,12 +639,19 @@ export function divineSpawnVillager(state: SimulationState, count = 1): number {
     const pool = sex === 'M' ? namesM : namesF;
     const name = `${pool[id % pool.length]} ${String.fromCharCode(65 + (id % 26))}.`;
     const openHouse = state.houses.find((h) => state.agents.filter((a) => a.houseId === h.id).length < h.capacity);
+    const spawnSpot = findNearestClearGroundSpot(
+      state,
+      WORLD_CENTER_X + (Math.random() - 0.5) * 440,
+      SOUTH_CENTER_Y + (Math.random() - 0.5) * 280,
+      10,
+      true
+    );
     const agent: Agent = {
       id,
       name,
       sex,
-      x: 560 + Math.random() * 320,
-      y: 620 + Math.random() * 140,
+      x: spawnSpot.x,
+      y: spawnSpot.y,
       ageYears: 19 + (id % 7),
       generation: 1,
       traits: assignInitialTraits(id),
@@ -774,7 +792,7 @@ export function divineTriggerEvent(
       description: 'Inundación fluvial: daña caminos y edificios cercanos al río.',
     };
     for (const r of state.roads) {
-      if (Math.abs(r.y - 480) < 130) r.durability = Math.max(20, r.durability - 35);
+      if (r.y >= RIVER_TOP_Y - 130 && r.y <= RIVER_BOTTOM_Y + 130) r.durability = Math.max(20, r.durability - 35);
     }
     if (state.bridge) state.bridge.durability = Math.max(25, state.bridge.durability - 25);
     trackDivineIntervention(state, 'disastersTriggered', 1, 'Intervención Divina provocó una Inundación.');

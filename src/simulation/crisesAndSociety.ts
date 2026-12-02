@@ -13,6 +13,8 @@ import {
   contractDiseaseForAgent,
   isBuildingOperational,
   pushSoundCue,
+  RIVER_BOTTOM_Y,
+  RIVER_TOP_Y,
 } from './rules';
 import {
   assignInitialTraits,
@@ -236,7 +238,7 @@ export function updateSystemicCrisesDaily(state: SimulationState): void {
   if (state.activeDisaster?.kind === 'flood') {
     const netSeverity = Math.max(15, 55 * (1 - mitigation.floodMitigation / 100));
     for (const r of state.roads) {
-      if (Math.abs(r.y - 480) < 120) {
+      if (r.y >= RIVER_TOP_Y - 120 && r.y <= RIVER_BOTTOM_Y + 120) {
         r.durability = Math.max(15, r.durability - Math.round(netSeverity * 0.14));
       }
     }

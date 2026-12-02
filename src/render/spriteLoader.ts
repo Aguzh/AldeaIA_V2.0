@@ -91,7 +91,7 @@ const SHEET_DEFAULT_BG: Record<SpriteSheetKey, RgbColor> = {
   dogFish: [116, 133, 141],
   university: [128, 145, 155],
   graveyard: [127, 141, 154],
-  birds: [130, 144, 154],
+  birds: [223, 221, 209],
 };
 
 interface SheetCacheEntry {

@@ -9,13 +9,24 @@ const WILDLIFE_SPRITES: Partial<Record<Animal['type'], { rect: SpriteRect; dw: n
   wildcat: { rect: { sx: 235, sy: 209, sw: 180, sh: 129 }, dw: 24, dh: 17 },
 };
 
-// Tres variantes de pájaro en wildlife-birds.png (fila horizontal, 1408×768).
-// Coordenadas estimadas: cada pájaro ocupa ~1/3 del ancho.
-const BIRD_SPRITES: readonly SpriteRect[] = [
-  { sx: 30, sy: 40, sw: 380, sh: 620 },
-  { sx: 514, sy: 40, sw: 380, sh: 620 },
-  { sx: 998, sy: 40, sw: 380, sh: 620 },
-];
+// Tres especies de pájaro en wildlife-birds.png (1408×768), cada una con poses individuales (idle / hop / fly).
+const BIRD_SPRITES = [
+  {
+    idle: { sx: 65, sy: 101, sw: 169, sh: 127 },
+    hop: { sx: 270, sy: 236, sw: 163, sh: 152 },
+    fly: { sx: 65, sy: 389, sw: 193, sh: 129 },
+  },
+  {
+    idle: { sx: 605, sy: 101, sw: 175, sh: 128 },
+    hop: { sx: 604, sy: 265, sw: 187, sh: 123 },
+    fly: { sx: 616, sy: 395, sw: 171, sh: 163 },
+  },
+  {
+    idle: { sx: 952, sy: 66, sw: 181, sh: 163 },
+    hop: { sx: 946, sy: 248, sw: 181, sh: 140 },
+    fly: { sx: 964, sy: 400, sw: 175, sh: 158 },
+  },
+] as const;
 
 const DOG_SPRITES = {
   front: { sx: 71, sy: 28, sw: 90, sh: 176 },
@@ -84,10 +95,11 @@ function resolveExtraAnimalSprite(
   const stride = Math.floor(animal.walkFrame) % 2 === 1;
 
   if (animal.type === 'bird') {
-    const rect = BIRD_SPRITES[Math.abs(animal.id) % BIRD_SPRITES.length];
+    const species = BIRD_SPRITES[Math.abs(animal.id) % BIRD_SPRITES.length];
+    const rect: SpriteRect = !moving ? species.idle : stride ? species.fly : species.hop;
     const sprite = getCutoutSprite('birds', rect.sx, rect.sy, rect.sw, rect.sh, {
       mode: 'flood',
-      tolerance: 30,
+      tolerance: 34,
       autoCornerBg: true,
     });
     if (!sprite) return null;

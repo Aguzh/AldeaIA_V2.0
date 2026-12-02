@@ -2076,6 +2076,193 @@ test('un aldeano no se asigna a una parcela inalcanzable al otro lado del río s
   assert.notEqual(agent.taskTargetId, northFarm.id, 'No debe apuntar a una parcela al otro lado del río');
 });
 
+test('aldeano cruza el puente de norte a sur y completa trabajo dentro de un edificio sin atascarse', () => {
+  const state = createInitialState();
+  const agent = state.agents[0];
+  state.agents = [agent];
+  state.houses = [];
+  state.farms = [];
+  state.roads = [];
+  state.animals = [];
+  state.fires = [];
+  state.resources = [];
+  state.plaza = null;
+  state.bridge = null;
+  createBridge(state, 'Constructor');
+
+  const market = createSpecialBuilding(state, 'market', 'Constructor');
+  assert.ok(market, 'Debe crearse el mercado en zona sur');
+  market!.x = 1440;
+  market!.y = SOUTH_CENTER_Y;
+  market!.ownerId = agent.id;
+
+  agent.job = 'Comerciante';
+  agent.assignedBuildingId = market!.id;
+  agent.houseId = null;
+  agent.hunger = 0;
+  agent.energy = 100;
+  agent.health = 100;
+  agent.isSick = false;
+  agent.x = 1100;
+  agent.y = NORTH_CENTER_Y;
+  agent.taskType = 'manage_building';
+  agent.taskTargetId = market!.id;
+  agent.taskTimer = 32;
+  agent.taskCommitTicks = 0;
+
+  let enteredMarket = false;
+  let completedWork = false;
+  for (let i = 0; i < 650; i++) {
+    tickSimulation(state, 0.25);
+    const occ = getBuildingOccupancySnapshot(state);
+    if (occ.insideAgentIds.has(agent.id) && agent.taskType === 'manage_building') {
+      enteredMarket = true;
+    }
+    if (enteredMarket && agent.taskType !== 'manage_building') {
+      completedWork = true;
+      break;
+    }
+    agent.hunger = 0;
+    agent.energy = 100;
+  }
+
+  assert.ok(agent.y > RIVER_BOTTOM_Y, `El aldeano debió cruzar el río por el puente (y=${agent.y})`);
+  assert.ok(enteredMarket, 'El aldeano debió entrar al mercado y aparecer ocupado dentro');
+  assert.ok(completedWork, 'El aldeano debió completar la tarea dentro del edificio sin expulsión prematura');
+});
+
+test('aldeano rodea el cementerio sin quedar tildado en el borde', () => {
+  const state = createInitialState();
+  const gy = ensureGraveyardZone(state);
+  const agent = state.agents[0];
+  state.agents = [agent];
+  state.houses = [];
+  state.farms = [];
+  state.specialBuildings = [];
+  state.roads = [];
+  state.animals = [];
+  state.fires = [];
+  state.resources = [];
+  state.plaza = null;
+
+  const shop = createSpecialBuilding(state, 'market', 'Constructor');
+  assert.ok(shop);
+  shop!.x = gy.x + gy.width + 140;
+  shop!.y = gy.y + Math.round(gy.height / 2);
+  shop!.ownerId = agent.id;
+
+  agent.job = 'Comerciante';
+  agent.assignedBuildingId = shop!.id;
+  agent.houseId = null;
+  agent.hunger = 0;
+  agent.energy = 100;
+  agent.health = 100;
+  agent.isSick = false;
+  agent.x = gy.x - 60;
+  agent.y = gy.y + Math.round(gy.height / 2);
+  agent.taskType = 'manage_building';
+  agent.taskTargetId = shop!.id;
+  agent.taskTimer = 32;
+  agent.taskCommitTicks = 0;
+
+  for (let i = 0; i < 500; i++) {
+    tickSimulation(state, 0.25);
+    agent.hunger = 0;
+    agent.energy = 100;
+    if (Math.hypot(agent.x - shop!.x, agent.y - (shop!.y + 12)) <= 26) {
+      break;
+    }
+  }
+
+  assert.ok(
+    Math.hypot(agent.x - shop!.x, agent.y - (shop!.y + 12)) <= 28,
+    `El aldeano debió rodear el cementerio hasta el mercado (pos=${Math.round(agent.x)},${Math.round(agent.y)})`
+  );
+});
+
+test('getBuildingOccupancySnapshot refleja caravana, depósito y reparación, manteniendo visible al pescador en muelle', () => {
+  const state = createInitialState();
+  state.houses = [];
+  state.specialBuildings = [];
+  state.animals = [];
+  const depot = createSpecialBuilding(state, 'general_depot', 'Constructor')!;
+  const dock = createSpecialBuilding(state, 'dock', 'Constructor')!;
+  const house = createHouseNearCenter(state, 'Constructor');
+  house.durability = 50;
+
+  const carrier = state.agents[0];
+  const repairer = state.agents[1];
+  const fisher = state.agents[2];
+  state.agents = [carrier, repairer, fisher];
+
+  carrier.taskType = 'store_home';
+  carrier.houseId = null;
+  carrier.x = depot.x;
+  carrier.y = depot.y + 10;
+
+  repairer.taskType = 'repair_building';
+  repairer.x = house.x;
+  repairer.y = house.y;
+
+  fisher.taskType = 'fish_river';
+  fisher.x = dock.x + 14;
+  fisher.y = dock.y - 10;
+
+  const snap = getBuildingOccupancySnapshot(state);
+  assert.equal(snap.insideAgentIds.has(carrier.id), true, 'Depósito general debe marcar ocupante al guardar materiales');
+  assert.equal(snap.insideAgentIds.has(repairer.id), true, 'Casa en reparación debe marcar al reparador dentro');
+  assert.equal(snap.insideAgentIds.has(fisher.id), false, 'El pescador en el muelle debe permanecer visible afuera');
+});
+
+test('la fauna inicial por defecto incluye más animales y aves sin activar sobrepastoreo el día 1', () => {
+  const state = createInitialState();
+  const birds = state.animals.filter((a) => a.type === 'bird');
+  const fish = state.animals.filter((a) => a.type === 'fish');
+  const livestock = state.animals.filter(
+    (a) => a.type === 'cow' || a.type === 'sheep' || a.type === 'chicken' || a.type === 'horse'
+  );
+
+  assert.ok(state.animals.length >= 40, `Debe haber >= 40 animales por defecto (actual=${state.animals.length})`);
+  assert.ok(birds.length >= 10, `Debe haber >= 10 aves por defecto (actual=${birds.length})`);
+  assert.ok(fish.length >= 14, `Debe haber >= 14 peces por defecto (actual=${fish.length})`);
+  assert.ok(livestock.length <= 12, `El ganado inicial no debe exceder el umbral base de sobrepastoreo (actual=${livestock.length})`);
+});
+
+test('curandero no entra en bucle infinito atendiendo cada tick a un enfermo grave sin medicina', () => {
+  const state = createInitialState();
+  const healer = state.agents[0];
+  const patient = state.agents[1];
+  state.agents = [healer, patient];
+  state.houses = [];
+  state.specialBuildings = [];
+  state.animals = [];
+  state.logs = [];
+
+  healer.job = 'Curandero';
+  healer.medicineCount = 0;
+  healer.hunger = 0;
+  healer.energy = 100;
+  healer.x = 1200;
+  healer.y = SOUTH_CENTER_Y;
+  healer.taskType = 'idle';
+  healer.taskTimer = 0;
+
+  patient.x = 1204;
+  patient.y = SOUTH_CENTER_Y;
+  patient.hunger = 0;
+  patient.energy = 100;
+  infectAgent(state, patient.id, 'sepsis');
+
+  const startKnowledge = state.knowledge;
+  for (let i = 0; i < 60; i++) {
+    tickSimulation(state, 0.25);
+  }
+
+  const healLogs = state.logs.filter((l) => l.text.includes('atendió a'));
+  assert.equal(healLogs.length, 1, `Solo debe atender al paciente una vez en la ventana de enfriamiento (atendió ${healLogs.length} veces)`);
+  assert.ok(state.knowledge - startKnowledge < 15, 'No debe farmear saber infinito por curación repetida');
+});
+
 
 
 

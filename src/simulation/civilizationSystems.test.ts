@@ -6,9 +6,13 @@ import {
 } from './engine';
 import {
   advanceDayAging,
+  addRoadTile,
   createHouseNearCenter,
   DAYS_PER_YEAR,
   migrateAndRecoverVillageState,
+  RIVER_BOTTOM_Y,
+  RIVER_TOP_Y,
+  WORLD_CENTER_X,
 } from './rules';
 import {
   applyGenerationAptitude,
@@ -392,3 +396,25 @@ test('legacy v1 simulation saves migrate safely without losing civilization defa
   assert.ok(migrated.agents.every((a) => Array.isArray(a.traits) && a.traits.length === 2));
   assert.ok(migrated.agents.every((a) => typeof a.generation === 'number' && a.generation >= 1));
 });
+
+test('divineTriggerEvent flood damages roads near real river Y and divineSpawnVillager places newcomers on South land', () => {
+  const state = createInitialState();
+  state.roads = [
+    { id: state.nextId++, x: WORLD_CENTER_X, y: RIVER_BOTTOM_Y + 48, roadType: 'stone', hasLamp: false, lit: false, durability: 100 },
+    { id: state.nextId++, x: WORLD_CENTER_X, y: 480, roadType: 'stone', hasLamp: false, lit: false, durability: 100 },
+  ];
+  const [riverAdjacentRoad, farRoad] = state.roads;
+
+  divineTriggerEvent(state, 'flood');
+  assert.ok(riverAdjacentRoad.durability < 100, 'La inundación debe dañar caminos cercanos al río real');
+  assert.equal(farRoad.durability, 100, 'No debe dañar caminos lejanos alrededor de y=480');
+
+  const before = state.agents.length;
+  divineSpawnVillager(state, 3);
+  const spawnedAgents = state.agents.slice(before);
+  assert.equal(spawnedAgents.length, 3);
+  for (const ag of spawnedAgents) {
+    assert.ok(ag.y > RIVER_BOTTOM_Y, `El aldeano divino debe nacer en la zona sur (y=${ag.y})`);
+  }
+});
+

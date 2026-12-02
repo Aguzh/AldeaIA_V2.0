@@ -5415,7 +5415,8 @@ export function validateAndComputeConstructionPlan(
       return { ok: false, reason: 'El Puente Fluvial ya existe (único).', cost: {}, applyCarpentryDiscount: false };
     }
     cost = { ...BRIDGE_COSTS.build };
-    spot = { x: options?.anchorX ?? BRIDGE_CENTER_X, y: RIVER_BOTTOM_Y + 26 };
+    const defaultBridgeY = builder && builder.y < RIVER_TOP_Y ? RIVER_TOP_Y - 26 : RIVER_BOTTOM_Y + 26;
+    spot = { x: options?.anchorX ?? BRIDGE_CENTER_X, y: options?.anchorY ?? defaultBridgeY };
   } else if (kind === 'farm') {
     const farmSize: FarmPlot['size'] = options?.farmSize ?? 'small';
     resolvedSize = farmSize;
@@ -9525,15 +9526,18 @@ export function getBuildingOccupancySnapshot(state: SimulationState): {
   const badges: BuildingOccupantBadge[] = [];
   const insideAgentIds = new Set<number>();
 
-  // 1. Casas ocupadas por aldeanos que descansan o guardan bienes dentro
+  // 1. Casas ocupadas por aldeanos que descansan, guardan bienes o reparan dentro
   for (const house of state.houses) {
     const occupants = state.agents.filter(
       (a) =>
         !insideAgentIds.has(a.id) &&
-        a.houseId === house.id &&
         a.jailedDays <= 0 &&
-        ((a.taskType === 'sleep' && Math.hypot(a.x - house.x, a.y - (house.y + 12)) <= 26) ||
-          (a.taskType === 'store_home' && Math.hypot(a.x - house.x, a.y - (house.y + 10)) <= 20))
+        ((a.houseId === house.id &&
+          ((a.taskType === 'sleep' && Math.hypot(a.x - house.x, a.y - (house.y + 12)) <= 26) ||
+            (a.taskType === 'store_home' && Math.hypot(a.x - house.x, a.y - (house.y + 10)) <= 26))) ||
+          (a.taskType === 'repair_building' &&
+            (house.durability < 75 || house.maintenanceStatus !== 'ok') &&
+            Math.hypot(a.x - house.x, a.y - house.y) <= 28))
     );
     if (occupants.length === 0) continue;
 
@@ -9582,20 +9586,37 @@ export function getBuildingOccupancySnapshot(state: SimulationState): {
           return Math.hypot(a.x - b.x, a.y - (b.y + 12)) <= 30;
         }
         if (a.taskType === 'trade') {
-          const nearBuilding = Math.hypot(a.x - b.x, a.y - b.y) <= 28;
+          const nearBuilding = Math.hypot(a.x - b.x, a.y - b.y) <= 34;
           if (!nearBuilding) return false;
-          if (a.assignedBuildingId !== null) return a.assignedBuildingId === b.id;
+          const assignedOp =
+            a.assignedBuildingId !== null
+              ? state.specialBuildings.find((sb) => sb.id === a.assignedBuildingId && sb.isOperational)
+              : null;
+          if (assignedOp) return assignedOp.id === b.id;
           return (
-            b.type === 'market' ||
-            b.type === 'bank' ||
-            b.type === 'bakery' ||
-            b.type === 'carpentry' ||
-            b.type === 'forge' ||
-            b.type === 'apothecary'
+            b.isOperational &&
+            (b.type === 'market' ||
+              b.type === 'bank' ||
+              b.type === 'bakery' ||
+              b.type === 'carpentry' ||
+              b.type === 'forge' ||
+              b.type === 'apothecary')
           );
         }
         if (a.taskType === 'craft_tools' && (b.type === 'forge' || b.type === 'carpentry')) {
           return Math.hypot(a.x - b.x, a.y - (b.y + 10)) <= 28;
+        }
+        if (a.taskType === 'caravan' && (b.type === 'market' || b.type === 'forge' || b.type === 'general_depot')) {
+          return Math.hypot(a.x - b.x, a.y - (b.y + 10)) <= 28;
+        }
+        if (a.taskType === 'store_home' && b.type === 'general_depot') {
+          return Math.hypot(a.x - b.x, a.y - (b.y + 10)) <= 26;
+        }
+        if (
+          a.taskType === 'repair_building' &&
+          (b.durability < 75 || b.maintenanceStatus !== 'ok')
+        ) {
+          return Math.hypot(a.x - b.x, a.y - b.y) <= 28;
         }
         if (a.taskType === 'research' && (b.type === 'school' || b.type === 'university')) {
           return Math.hypot(a.x - b.x, a.y - b.y) <= 32;
